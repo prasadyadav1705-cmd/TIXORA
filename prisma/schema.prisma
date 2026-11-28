@@ -1,0 +1,100 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         String   @default("USER")
+  status       String   @default("ACTIVE")
+  createdAt    BigInt   @map("created_at")
+
+  events          Event[]
+  holds           Hold[]
+  bookings        Booking[]
+  idempotencyKeys IdempotencyKey[]
+
+  @@map("users")
+}
+
+model Event {
+  id                String   @id @default(uuid())
+  organizerId       String   @map("organizer_id")
+  name              String
+  description       String   @default("")
+  category          String   @default("Music")
+  venue             String   @default("")
+  eventDate         String   @default("") @map("event_date")
+  startTime         String   @default("") @map("start_time")
+  imageUrl          String   @default("") @map("image_url")
+  price             Float    @default(0)
+  capacity          Int
+  activeHolds       Int      @default(0) @map("active_holds")
+  confirmedBookings Int      @default(0) @map("confirmed_bookings")
+  createdAt         BigInt   @map("created_at")
+
+  organizer User      @relation(fields: [organizerId], references: [id])
+  holds     Hold[]
+  bookings  Booking[]
+
+  @@map("events")
+}
+
+model Hold {
+  id        String @id @default(uuid())
+  eventId   String @map("event_id")
+  userId    String @map("user_id")
+  seats     Int
+  status    String
+  expiresAt BigInt @map("expires_at")
+  createdAt BigInt @map("created_at")
+  updatedAt BigInt @map("updated_at")
+
+  event   Event    @relation(fields: [eventId], references: [id])
+  user    User     @relation(fields: [userId], references: [id])
+  booking Booking?
+
+  @@index([eventId, status, expiresAt], map: "idx_holds_event_status_expires")
+  @@index([userId, createdAt], map: "idx_holds_user_created")
+  @@map("holds")
+}
+
+model Booking {
+  id             String  @id @default(uuid())
+  holdId         String  @unique @map("hold_id")
+  eventId        String  @map("event_id")
+  userId         String  @map("user_id")
+  seats          Int
+  status         String
+  idempotencyKey String  @map("idempotency_key")
+  createdAt      BigInt  @map("created_at")
+  cancelledAt    BigInt? @map("cancelled_at")
+
+  hold  Hold  @relation(fields: [holdId], references: [id])
+  event Event @relation(fields: [eventId], references: [id])
+  user  User  @relation(fields: [userId], references: [id])
+
+  @@index([userId, createdAt], map: "idx_bookings_user_created")
+  @@map("bookings")
+}
+
+model IdempotencyKey {
+  userId         String @map("user_id")
+  idempotencyKey String @map("idempotency_key")
+  holdId         String @map("hold_id")
+  responseStatus Int    @map("response_status")
+  responseBody   String @map("response_body")
+  createdAt      BigInt @map("created_at")
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@id([userId, idempotencyKey])
+  @@map("idempotency_keys")
+}

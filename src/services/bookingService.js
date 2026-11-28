@@ -1,0 +1,780 @@
+const crypto = require('crypto');
+const { AppError } = require('../utils/errors');
+
+function formatEvent(row) {
+  if (!row) return null;
+  const capacity = Number(row.capacity);
+  const activeHolds = Number(row.active_holds);
+  const confirmedBookings = Number(row.confirmed_bookings);
+  return {
+    id: row.id,
+    organizer_id: row.organizer_id,
+    organizer_name: row.organizer_name || undefined,
+    name: row.name,
+    description: row.description,
+    category: row.category,
+    venue: row.venue,
+    event_date: row.event_date,
+    start_time: row.start_time || '',
+    image_url: row.image_url || '',
+    price: row.price !== undefined && row.price !== null ? Number(row.price) : 0,
+    capacity,
+    active_holds: activeHolds,
+    confirmed_bookings: confirmedBookings,
+    available: capacity - activeHolds - confirmedBookings,
+    created_at: Number(row.created_at),
+  };
+}
+
+function formatHold(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    event_id: row.event_id,
+    event_name: row.event_name || undefined,
+    event_venue: row.event_venue || undefined,
+    event_date: row.event_date || undefined,
+    user_id: row.user_id,
+    seats: Number(row.seats),
+    status: row.status,
+    expires_at: Number(row.expires_at),
+    created_at: Number(row.created_at),
+    updated_at: Number(row.updated_at),
+  };
+}
+
+function formatBooking(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    hold_id: row.hold_id,
+    event_id: row.event_id,
+    event_name: row.event_name || undefined,
+    event_venue: row.event_venue || undefined,
+    event_date: row.event_date || undefined,
+    user_id: row.user_id,
+    seats: Number(row.seats),
+    status: row.status,
+    idempotency_key: row.idempotency_key,
+    created_at: Number(row.created_at),
+    cancelled_at: row.cancelled_at !== null && row.cancelled_at !== undefined ? Number(row.cancelled_at) : null,
+  };
+}
+
+class BookingService {
+  constructor(db, options = {}) {
+    this.db = db;
+    this.defaultHoldTtlSeconds = options.defaultHoldTtlSeconds || 120;
+  }
+
+  /**
+   * Must be called inside a transaction where the event row is already locked
+   * (FOR UPDATE in Postgres, or BEGIN IMMEDIATE in SQLite).
+   */
+  async expireHoldsForEvent(tx, eventId, now = Date.now()) {
+    const sumRes = await tx.query(
+      `SELECT COALESCE(SUM(seats), 0) AS expired_seats
+       FROM holds
+       WHERE event_id = $1 AND status = 'ACTIVE' AND expires_at <= $2`,
+      [eventId, now]
+    );
+    const expiredSeats = Number(sumRes.rows[0]?.expired_seats || 0);
+    if (expiredSeats > 0) {
+      await tx.query(
+        `UPDATE holds
+         SET status = 'EXPIRED', updated_at = $1
+         WHERE event_id = $2 AND status = 'ACTIVE' AND expires_at <= $1`,
+        [now, eventId]
+      );
+      await tx.query(
+        `UPDATE events
+         SET active_holds = active_holds - $1
+         WHERE id = $2`,
+        [expiredSeats, eventId]
+      );
+    }
+    return expiredSeats;
+  }
+
+  /**
+   * Background sweeper: finds events with lapsed ACTIVE holds and expires them
+   * inside per-event locked transactions.
+   */
+  async sweepAllExpiredHolds(now = Date.now()) {
+    const res = await this.db.query(
+      `SELECT DISTINCT event_id
+       FROM holds
+       WHERE status = 'ACTIVE' AND expires_at <= $1`,
+      [now]
+    );
+    let totalExpiredSeats = 0;
+    for (const row of res.rows) {
+      const expired = await this.db.withTransaction(async (tx) => {
+        await tx.query(`SELECT id FROM events WHERE id = $1 FOR UPDATE`, [row.event_id]);
+        return this.expireHoldsForEvent(tx, row.event_id, now);
+      });
+      totalExpiredSeats += expired;
+    }
+    return totalExpiredSeats;
+  }
+
+  async createEvent({
+    organizerId,
+    name,
+    description = '',
+    category = 'Music',
+    venue = '',
+    eventDate = '',
+    startTime = '',
+    imageUrl = '',
+    price = 0,
+    capacity,
+  }) {
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      throw new AppError(400, 'INVALID_INPUT', 'Event name is required');
+    }
+    const parsedCapacity = Number(capacity);
+    if (!Number.isInteger(parsedCapacity) || parsedCapacity <= 0 || parsedCapacity > 1000000) {
+      throw new AppError(400, 'INVALID_INPUT', 'Capacity must be a positive integer');
+    }
+    const parsedPrice = Number(price || 0);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      throw new AppError(400, 'INVALID_INPUT', 'Ticket price must be 0 or greater');
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    await this.db.query(
+      `INSERT INTO events (id, organizer_id, name, description, category, venue, event_date, start_time, image_url, price, capacity, active_holds, confirmed_bookings, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 0, $12)`,
+      [
+        id,
+        organizerId,
+        name.trim(),
+        String(description || '').trim(),
+        String(category || 'Music').trim(),
+        String(venue || '').trim(),
+        String(eventDate || '').trim(),
+        String(startTime || '').trim(),
+        String(imageUrl || '').trim(),
+        parsedPrice,
+        parsedCapacity,
+        now,
+      ]
+    );
+
+    return this.getEvent(id, now);
+  }
+
+  async updateEvent({ eventId, actorId, actorRole, updates, now = Date.now() }) {
+    return this.db.withTransaction(async (tx) => {
+      const evRes = await tx.query(`SELECT * FROM events WHERE id = $1 FOR UPDATE`, [eventId]);
+      if (evRes.rowCount === 0) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      const existing = evRes.rows[0];
+
+      if (actorRole !== 'ADMIN' && existing.organizer_id !== actorId) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only edit your own events');
+      }
+
+      await this.expireHoldsForEvent(tx, eventId, now);
+      const freshRes = await tx.query(`SELECT * FROM events WHERE id = $1`, [eventId]);
+      const fresh = freshRes.rows[0];
+
+      const nextName = updates.name !== undefined ? String(updates.name).trim() : fresh.name;
+      if (!nextName) {
+        throw new AppError(400, 'INVALID_INPUT', 'Event name cannot be empty');
+      }
+      const nextCapacity =
+        updates.capacity !== undefined ? Number(updates.capacity) : Number(fresh.capacity);
+      if (!Number.isInteger(nextCapacity) || nextCapacity <= 0) {
+        throw new AppError(400, 'INVALID_INPUT', 'Capacity must be a positive integer');
+      }
+      const minRequired = Number(fresh.active_holds) + Number(fresh.confirmed_bookings);
+      if (nextCapacity < minRequired) {
+        throw new AppError(
+          409,
+          'CAPACITY_CONFLICT',
+          `Cannot lower capacity below existing reservations (${minRequired})`
+        );
+      }
+
+      const nextPrice =
+        updates.price !== undefined ? Number(updates.price) : Number(fresh.price || 0);
+      if (!Number.isFinite(nextPrice) || nextPrice < 0) {
+        throw new AppError(400, 'INVALID_INPUT', 'Ticket price must be 0 or greater');
+      }
+
+      await tx.query(
+        `UPDATE events
+         SET name = $1,
+             description = $2,
+             category = $3,
+             venue = $4,
+             event_date = $5,
+             start_time = $6,
+             image_url = $7,
+             price = $8,
+             capacity = $9
+         WHERE id = $10`,
+        [
+          nextName,
+          updates.description !== undefined ? String(updates.description).trim() : fresh.description,
+          updates.category !== undefined ? String(updates.category).trim() : fresh.category,
+          updates.venue !== undefined ? String(updates.venue).trim() : fresh.venue,
+          updates.eventDate !== undefined ? String(updates.eventDate).trim() : fresh.event_date,
+          updates.startTime !== undefined ? String(updates.startTime).trim() : fresh.start_time,
+          updates.imageUrl !== undefined ? String(updates.imageUrl).trim() : fresh.image_url,
+          nextPrice,
+          nextCapacity,
+          eventId,
+        ]
+      );
+
+      const updated = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [eventId]
+      );
+      return formatEvent(updated.rows[0]);
+    });
+  }
+
+  async deleteEvent({ eventId, actorId, actorRole, now = Date.now() }) {
+    return this.db.withTransaction(async (tx) => {
+      const evRes = await tx.query(`SELECT * FROM events WHERE id = $1 FOR UPDATE`, [eventId]);
+      if (evRes.rowCount === 0) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      const existing = evRes.rows[0];
+      if (actorRole !== 'ADMIN' && existing.organizer_id !== actorId) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only delete your own events');
+      }
+
+      await this.expireHoldsForEvent(tx, eventId, now);
+      const freshRes = await tx.query(`SELECT * FROM events WHERE id = $1`, [eventId]);
+      const fresh = freshRes.rows[0];
+
+      if (Number(fresh.active_holds) > 0 || Number(fresh.confirmed_bookings) > 0) {
+        throw new AppError(
+          409,
+          'EVENT_HAS_RESERVATIONS',
+          'Cannot delete an event with active holds or confirmed bookings'
+        );
+      }
+
+      await tx.query(`DELETE FROM bookings WHERE event_id = $1`, [eventId]);
+      await tx.query(`DELETE FROM holds WHERE event_id = $1`, [eventId]);
+      await tx.query(`DELETE FROM events WHERE id = $1`, [eventId]);
+      return { deleted: true, id: eventId };
+    });
+  }
+
+  async listEvents({ category, search, now = Date.now() } = {}) {
+    await this.sweepAllExpiredHolds(now);
+    const conditions = [];
+    const params = [];
+
+    if (category && String(category).trim() && String(category).trim().toLowerCase() !== 'all') {
+      params.push(String(category).trim().toLowerCase());
+      conditions.push(`LOWER(e.category) = $${params.length}`);
+    }
+    if (search && String(search).trim()) {
+      const term = `%${String(search).trim().toLowerCase()}%`;
+      params.push(term);
+      const p = `$${params.length}`;
+      conditions.push(
+        `(LOWER(e.name) LIKE ${p} OR LOWER(e.venue) LIKE ${p} OR LOWER(e.description) LIKE ${p} OR LOWER(e.category) LIKE ${p})`
+      );
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.db.query(
+      `SELECT e.*, u.name AS organizer_name
+       FROM events e
+       JOIN users u ON u.id = e.organizer_id
+       ${whereClause}
+       ORDER BY e.created_at DESC`,
+      params
+    );
+    return res.rows.map(formatEvent);
+  }
+
+  async getEventBookings({ eventId, actorId, actorRole, now = Date.now() }) {
+    await this.sweepAllExpiredHolds(now);
+    const evRes = await this.db.query(`SELECT * FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rowCount === 0) {
+      throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+    }
+    if (actorRole !== 'ADMIN' && evRes.rows[0].organizer_id !== actorId) {
+      throw new AppError(403, 'FORBIDDEN', 'You can only view bookings for your own events');
+    }
+    const bookingsRes = await this.db.query(
+      `SELECT b.*, u.name AS user_name, u.email AS user_email
+       FROM bookings b
+       JOIN users u ON u.id = b.user_id
+       WHERE b.event_id = $1
+       ORDER BY b.created_at DESC`,
+      [eventId]
+    );
+    return bookingsRes.rows.map((row) => ({
+      ...formatBooking(row),
+      user_name: row.user_name,
+      user_email: row.user_email,
+    }));
+  }
+
+  async getAdminAnalyticsAndBookings(now = Date.now()) {
+    await this.sweepAllExpiredHolds(now);
+    const bookingsRes = await this.db.query(
+      `SELECT b.*, e.name AS event_name, e.venue AS event_venue, e.event_date AS event_date,
+              u.name AS user_name, u.email AS user_email
+       FROM bookings b
+       JOIN events e ON e.id = b.event_id
+       JOIN users u ON u.id = b.user_id
+       ORDER BY b.created_at DESC`
+    );
+    const holdsRes = await this.db.query(
+      `SELECT h.*, e.name AS event_name, u.name AS user_name, u.email AS user_email
+       FROM holds h
+       JOIN events e ON e.id = h.event_id
+       JOIN users u ON u.id = h.user_id
+       ORDER BY h.created_at DESC`
+    );
+    return {
+      bookings: bookingsRes.rows.map((r) => ({
+        ...formatBooking(r),
+        user_name: r.user_name,
+        user_email: r.user_email,
+      })),
+      holds: holdsRes.rows.map((r) => ({
+        ...formatHold(r),
+        user_name: r.user_name,
+        user_email: r.user_email,
+      })),
+    };
+  }
+
+  async getEvent(eventId, now = Date.now()) {
+    return this.db.withTransaction(async (tx) => {
+      const lockRes = await tx.query(
+        `SELECT id FROM events WHERE id = $1 FOR UPDATE`,
+        [eventId]
+      );
+      if (lockRes.rowCount === 0) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      await this.expireHoldsForEvent(tx, eventId, now);
+      const res = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [eventId]
+      );
+      return formatEvent(res.rows[0]);
+    });
+  }
+
+  /**
+   * G1 + G2: Places a short-lived hold on `seats` for `eventId`.
+   * Uses row lock (FOR UPDATE / BEGIN IMMEDIATE) + conditional UPDATE ... WHERE available >= seats
+   * + DB CHECK constraint (active_holds + confirmed_bookings <= capacity).
+   */
+  async createHold({ eventId, userId, seats, ttlSeconds, now = Date.now() }) {
+    const parsedSeats = Number(seats);
+    if (!Number.isInteger(parsedSeats) || parsedSeats <= 0) {
+      throw new AppError(400, 'INVALID_INPUT', 'Seats must be a positive integer');
+    }
+    const ttl = ttlSeconds !== undefined ? Number(ttlSeconds) : this.defaultHoldTtlSeconds;
+    if (!Number.isFinite(ttl) || ttl <= 0 || ttl > 86400) {
+      throw new AppError(400, 'INVALID_INPUT', 'TTL must be between 1 and 86400 seconds');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const eventRes = await tx.query(
+        `SELECT id, capacity, active_holds, confirmed_bookings
+         FROM events
+         WHERE id = $1
+         FOR UPDATE`,
+        [eventId]
+      );
+      if (eventRes.rowCount === 0) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+
+      // G2: Lazy expiry of lapsed holds on this event before checking availability
+      await this.expireHoldsForEvent(tx, eventId, now);
+
+      // G1: Conditional atomic UPDATE enforced by the database
+      const updateRes = await tx.query(
+        `UPDATE events
+         SET active_holds = active_holds + $1
+         WHERE id = $2
+           AND (capacity - active_holds - confirmed_bookings) >= $1`,
+        [parsedSeats, eventId]
+      );
+
+      if (updateRes.rowCount === 0) {
+        const currentRes = await tx.query(
+          `SELECT capacity, active_holds, confirmed_bookings FROM events WHERE id = $1`,
+          [eventId]
+        );
+        const cur = currentRes.rows[0];
+        const available = Number(cur.capacity) - Number(cur.active_holds) - Number(cur.confirmed_bookings);
+        throw new AppError(409, 'INSUFFICIENT_SEATS', `Not enough seats available (requested ${parsedSeats}, available ${available})`, {
+          requested: parsedSeats,
+          available,
+        });
+      }
+
+      const holdId = crypto.randomUUID();
+      const expiresAt = now + Math.round(ttl * 1000);
+      await tx.query(
+        `INSERT INTO holds (id, event_id, user_id, seats, status, expires_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, 'ACTIVE', $5, $6, $6)`,
+        [holdId, eventId, userId, parsedSeats, expiresAt, now]
+      );
+
+      const holdRes = await tx.query(`SELECT * FROM holds WHERE id = $1`, [holdId]);
+      const updatedEventRes = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [eventId]
+      );
+
+      return {
+        hold: formatHold(holdRes.rows[0]),
+        event: formatEvent(updatedEventRes.rows[0]),
+      };
+    });
+  }
+
+  /**
+   * G3 + G4: Confirms a hold into a booking idempotently.
+   * - Enforces owner-only (403 if hold.user_id !== userId).
+   * - Checks idempotency_keys both before and after acquiring row locks so
+   *   sequential AND concurrent retries return the exact same booking.
+   */
+  async confirmHold({ holdId, userId, idempotencyKey, now = Date.now() }) {
+    if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
+      throw new AppError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header or idempotencyKey is required');
+    }
+    const cleanKey = idempotencyKey.trim();
+
+    return this.db.withTransaction(async (tx) => {
+      // Fast-path idempotency check
+      const existingKeyRes = await tx.query(
+        `SELECT hold_id, response_status, response_body
+         FROM idempotency_keys
+         WHERE user_id = $1 AND idempotency_key = $2`,
+        [userId, cleanKey]
+      );
+      if (existingKeyRes.rowCount > 0) {
+        const record = existingKeyRes.rows[0];
+        if (record.hold_id !== holdId) {
+          throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key already used for a different hold');
+        }
+        return {
+          status: Number(record.response_status),
+          body: JSON.parse(record.response_body),
+          idempotentReplay: true,
+        };
+      }
+
+      // Lock the hold row
+      const holdRes = await tx.query(
+        `SELECT * FROM holds WHERE id = $1 FOR UPDATE`,
+        [holdId]
+      );
+      if (holdRes.rowCount === 0) {
+        throw new AppError(404, 'HOLD_NOT_FOUND', 'Hold not found');
+      }
+      const hold = holdRes.rows[0];
+
+      // G4: Owner-only enforcement
+      if (hold.user_id !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have permission to confirm this hold');
+      }
+
+      // Re-check idempotency_keys AFTER acquiring row lock (handles concurrent identical retries in Postgres)
+      const recheckKeyRes = await tx.query(
+        `SELECT hold_id, response_status, response_body
+         FROM idempotency_keys
+         WHERE user_id = $1 AND idempotency_key = $2`,
+        [userId, cleanKey]
+      );
+      if (recheckKeyRes.rowCount > 0) {
+        const record = recheckKeyRes.rows[0];
+        if (record.hold_id !== holdId) {
+          throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'Idempotency key already used for a different hold');
+        }
+        return {
+          status: Number(record.response_status),
+          body: JSON.parse(record.response_body),
+          idempotentReplay: true,
+        };
+      }
+
+      // Lock event row & expire lapsed holds
+      await tx.query(`SELECT id FROM events WHERE id = $1 FOR UPDATE`, [hold.event_id]);
+      await this.expireHoldsForEvent(tx, hold.event_id, now);
+
+      // Re-read hold after expiry sweep
+      const freshHoldRes = await tx.query(`SELECT * FROM holds WHERE id = $1`, [holdId]);
+      const freshHold = freshHoldRes.rows[0];
+
+      if (freshHold.status === 'EXPIRED') {
+        throw new AppError(409, 'HOLD_EXPIRED', 'Hold has expired and seats were released');
+      }
+      if (freshHold.status !== 'ACTIVE') {
+        throw new AppError(409, 'HOLD_NOT_ACTIVE', `Hold cannot be confirmed because its status is ${freshHold.status}`);
+      }
+
+      const seats = Number(freshHold.seats);
+
+      // Transition hold ACTIVE -> CONFIRMED
+      const holdUpdate = await tx.query(
+        `UPDATE holds
+         SET status = 'CONFIRMED', updated_at = $1
+         WHERE id = $2 AND status = 'ACTIVE'`,
+        [now, holdId]
+      );
+      if (holdUpdate.rowCount === 0) {
+        throw new AppError(409, 'HOLD_NOT_ACTIVE', 'Hold is no longer active');
+      }
+
+      // Move seats from active_holds to confirmed_bookings atomically
+      await tx.query(
+        `UPDATE events
+         SET active_holds = active_holds - $1,
+             confirmed_bookings = confirmed_bookings + $1
+         WHERE id = $2`,
+        [seats, freshHold.event_id]
+      );
+
+      const bookingId = crypto.randomUUID();
+      await tx.query(
+        `INSERT INTO bookings (id, hold_id, event_id, user_id, seats, status, idempotency_key, created_at, cancelled_at)
+         VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7, NULL)`,
+        [bookingId, holdId, freshHold.event_id, userId, seats, cleanKey, now]
+      );
+
+      const bookingRes = await tx.query(`SELECT * FROM bookings WHERE id = $1`, [bookingId]);
+      const eventRes = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [freshHold.event_id]
+      );
+
+      const responseBody = {
+        booking: formatBooking(bookingRes.rows[0]),
+        event: formatEvent(eventRes.rows[0]),
+      };
+
+      await tx.query(
+        `INSERT INTO idempotency_keys (user_id, idempotency_key, hold_id, response_status, response_body, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [userId, cleanKey, holdId, 201, JSON.stringify(responseBody), now]
+      );
+
+      return {
+        status: 201,
+        body: responseBody,
+        idempotentReplay: false,
+      };
+    });
+  }
+
+  /**
+   * G4 + G5: Cancels an active hold and returns seats to inventory.
+   */
+  async cancelHold({ holdId, userId, now = Date.now() }) {
+    return this.db.withTransaction(async (tx) => {
+      const holdRes = await tx.query(`SELECT * FROM holds WHERE id = $1 FOR UPDATE`, [holdId]);
+      if (holdRes.rowCount === 0) {
+        throw new AppError(404, 'HOLD_NOT_FOUND', 'Hold not found');
+      }
+      const hold = holdRes.rows[0];
+
+      if (hold.user_id !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have permission to cancel this hold');
+      }
+
+      await tx.query(`SELECT id FROM events WHERE id = $1 FOR UPDATE`, [hold.event_id]);
+      await this.expireHoldsForEvent(tx, hold.event_id, now);
+
+      const freshHoldRes = await tx.query(`SELECT * FROM holds WHERE id = $1`, [holdId]);
+      const freshHold = freshHoldRes.rows[0];
+
+      if (freshHold.status === 'EXPIRED') {
+        throw new AppError(409, 'HOLD_EXPIRED', 'Hold has already expired');
+      }
+      if (freshHold.status !== 'ACTIVE') {
+        throw new AppError(409, 'HOLD_NOT_ACTIVE', `Hold cannot be cancelled because its status is ${freshHold.status}`);
+      }
+
+      const seats = Number(freshHold.seats);
+      await tx.query(
+        `UPDATE holds SET status = 'CANCELLED', updated_at = $1 WHERE id = $2 AND status = 'ACTIVE'`,
+        [now, holdId]
+      );
+      await tx.query(
+        `UPDATE events SET active_holds = active_holds - $1 WHERE id = $2`,
+        [seats, freshHold.event_id]
+      );
+
+      const updatedHoldRes = await tx.query(`SELECT * FROM holds WHERE id = $1`, [holdId]);
+      const updatedEventRes = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [freshHold.event_id]
+      );
+
+      return {
+        hold: formatHold(updatedHoldRes.rows[0]),
+        event: formatEvent(updatedEventRes.rows[0]),
+      };
+    });
+  }
+
+  /**
+   * G4 + G5: Cancels a confirmed booking and returns seats to inventory.
+   */
+  async cancelBooking({ bookingId, userId, now = Date.now() }) {
+    return this.db.withTransaction(async (tx) => {
+      const bookingRes = await tx.query(`SELECT * FROM bookings WHERE id = $1 FOR UPDATE`, [bookingId]);
+      if (bookingRes.rowCount === 0) {
+        throw new AppError(404, 'BOOKING_NOT_FOUND', 'Booking not found');
+      }
+      const booking = bookingRes.rows[0];
+
+      if (booking.user_id !== userId) {
+        throw new AppError(403, 'FORBIDDEN', 'You do not have permission to cancel this booking');
+      }
+
+      if (booking.status !== 'CONFIRMED') {
+        throw new AppError(409, 'BOOKING_ALREADY_CANCELLED', 'Booking is already cancelled');
+      }
+
+      await tx.query(`SELECT id FROM events WHERE id = $1 FOR UPDATE`, [booking.event_id]);
+      await this.expireHoldsForEvent(tx, booking.event_id, now);
+
+      const seats = Number(booking.seats);
+      const updateRes = await tx.query(
+        `UPDATE bookings
+         SET status = 'CANCELLED', cancelled_at = $1
+         WHERE id = $2 AND status = 'CONFIRMED'`,
+        [now, bookingId]
+      );
+      if (updateRes.rowCount === 0) {
+        throw new AppError(409, 'BOOKING_ALREADY_CANCELLED', 'Booking is already cancelled');
+      }
+
+      await tx.query(
+        `UPDATE events SET confirmed_bookings = confirmed_bookings - $1 WHERE id = $2`,
+        [seats, booking.event_id]
+      );
+
+      const updatedBookingRes = await tx.query(`SELECT * FROM bookings WHERE id = $1`, [bookingId]);
+      const updatedEventRes = await tx.query(
+        `SELECT e.*, u.name AS organizer_name
+         FROM events e
+         JOIN users u ON u.id = e.organizer_id
+         WHERE e.id = $1`,
+        [booking.event_id]
+      );
+
+      return {
+        booking: formatBooking(updatedBookingRes.rows[0]),
+        event: formatEvent(updatedEventRes.rows[0]),
+      };
+    });
+  }
+
+  async getUserHoldsAndBookings(userId, now = Date.now()) {
+    await this.sweepAllExpiredHolds(now);
+
+    const holdsRes = await this.db.query(
+      `SELECT h.*, e.name AS event_name, e.venue AS event_venue, e.event_date AS event_date
+       FROM holds h
+       JOIN events e ON e.id = h.event_id
+       WHERE h.user_id = $1
+       ORDER BY h.created_at DESC`,
+      [userId]
+    );
+
+    const bookingsRes = await this.db.query(
+      `SELECT b.*, e.name AS event_name, e.venue AS event_venue, e.event_date AS event_date
+       FROM bookings b
+       JOIN events e ON e.id = b.event_id
+       WHERE b.user_id = $1
+       ORDER BY b.created_at DESC`,
+      [userId]
+    );
+
+    return {
+      holds: holdsRes.rows.map(formatHold),
+      bookings: bookingsRes.rows.map(formatBooking),
+    };
+  }
+
+  /**
+   * G5: Verifies ledger reconciliation for an event.
+   */
+  async reconcileEvent(eventId, now = Date.now()) {
+    return this.db.withTransaction(async (tx) => {
+      const eventRes = await tx.query(`SELECT * FROM events WHERE id = $1 FOR UPDATE`, [eventId]);
+      if (eventRes.rowCount === 0) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      await this.expireHoldsForEvent(tx, eventId, now);
+
+      const freshEventRes = await tx.query(`SELECT * FROM events WHERE id = $1`, [eventId]);
+      const event = formatEvent(freshEventRes.rows[0]);
+
+      const activeHoldsSumRes = await tx.query(
+        `SELECT COALESCE(SUM(seats), 0) AS total
+         FROM holds
+         WHERE event_id = $1 AND status = 'ACTIVE' AND expires_at > $2`,
+        [eventId, now]
+      );
+      const confirmedBookingsSumRes = await tx.query(
+        `SELECT COALESCE(SUM(seats), 0) AS total
+         FROM bookings
+         WHERE event_id = $1 AND status = 'CONFIRMED'`,
+        [eventId]
+      );
+
+      const ledgerActiveHolds = Number(activeHoldsSumRes.rows[0].total);
+      const ledgerConfirmedBookings = Number(confirmedBookingsSumRes.rows[0].total);
+      const reconciled =
+        event.active_holds === ledgerActiveHolds &&
+        event.confirmed_bookings === ledgerConfirmedBookings &&
+        event.available === event.capacity - ledgerActiveHolds - ledgerConfirmedBookings &&
+        event.available >= 0;
+
+      return {
+        event_id: event.id,
+        capacity: event.capacity,
+        active_holds: event.active_holds,
+        confirmed_bookings: event.confirmed_bookings,
+        available: event.available,
+        ledger_active_holds: ledgerActiveHolds,
+        ledger_confirmed_bookings: ledgerConfirmedBookings,
+        reconciled,
+      };
+    });
+  }
+}
+
+module.exports = { BookingService };

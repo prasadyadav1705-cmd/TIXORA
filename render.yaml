@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: tixora-booking
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 24
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEFAULT_HOLD_TTL_SECONDS
+        value: "120"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tixora-db
+          property: connectionString
+
+databases:
+  - name: tixora-db
+    plan: free

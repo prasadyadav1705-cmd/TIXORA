@@ -1,0 +1,183 @@
+import { FormEvent, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Lock, UserPlus } from 'lucide-react';
+
+interface AuthViewProps {
+  mode: 'login' | 'signup';
+  loading: boolean;
+  error: string;
+  onModeChange: (mode: 'login' | 'signup') => void;
+  onLogin: (email: string, password: string, remember: boolean) => void;
+  onSignup: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    confirmPassword: string;
+  }) => void;
+}
+
+export function AuthView({
+  mode,
+  loading,
+  error,
+  onModeChange,
+  onLogin,
+  onSignup,
+}: AuthViewProps) {
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+
+  function submitLogin(e: FormEvent) {
+    e.preventDefault();
+    onLogin(loginEmail, loginPassword, rememberMe);
+  }
+
+  function submitSignup(e: FormEvent) {
+    e.preventDefault();
+    onSignup({ name, email, password, confirmPassword });
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 14 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+      style={{ maxWidth: 460, margin: '48px auto' }}
+    >
+      <div className="glass-card glass-card-glow">
+        <div style={{ textAlign: 'center', marginBottom: 20 }}>
+          <h2 style={{ margin: '0 0 6px', fontSize: 26 }}>
+            {mode === 'login' ? 'Welcome Back to TIXORA' : 'Create Your TIXORA Account'}
+          </h2>
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            {mode === 'login'
+              ? 'Sign in to discover events and manage your bookings.'
+              : 'Every Seat. Every Moment. Register for instant event reservations.'}
+          </p>
+        </div>
+
+        <div className="grid-2" style={{ gap: 8, marginBottom: 20 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${mode === 'login' ? 'btn-gradient' : 'btn-glass'}`}
+            onClick={() => onModeChange('login')}
+          >
+            <Lock size={14} /> Login
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${mode === 'signup' ? 'btn-gradient' : 'btn-glass'}`}
+            onClick={() => onModeChange('signup')}
+          >
+            <UserPlus size={14} /> Sign Up
+          </button>
+        </div>
+
+        {mode === 'login' ? (
+          <form className="form" onSubmit={submitLogin} noValidate>
+            <div className="field">
+              <label htmlFor="auth-login-email">Email</label>
+              <input
+                id="auth-login-email"
+                type="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="auth-login-pass">Password</label>
+              <input
+                id="auth-login-pass"
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                autoComplete="current-password"
+              />
+            </div>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                style={{ width: 16, height: 16 }}
+              />
+              Remember me on this device
+            </label>
+            <button type="submit" className="btn btn-gradient" disabled={loading}>
+              {loading ? 'Signing in...' : 'Login to TIXORA'}
+            </button>
+            <p className="muted" style={{ fontSize: 12.5, textAlign: 'center', margin: 0 }}>
+              Don&apos;t have an account?{' '}
+              <button
+                type="button"
+                onClick={() => onModeChange('signup')}
+                style={{ background: 'none', border: 'none', color: '#a78bfa', cursor: 'pointer', fontWeight: 600, padding: 0 }}
+              >
+                Sign Up
+              </button>
+            </p>
+          </form>
+        ) : (
+          <form className="form" onSubmit={submitSignup} noValidate>
+            <div className="field">
+              <label htmlFor="auth-signup-name">Full Name</label>
+              <input
+                id="auth-signup-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Alex Rivera"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="auth-signup-email">Email Address</label>
+              <input
+                id="auth-signup-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+              />
+            </div>
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="auth-signup-pass">Password</label>
+                <input
+                  id="auth-signup-pass"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Min 6 chars"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="auth-signup-confirm">Confirm Password</label>
+                <input
+                  id="auth-signup-confirm"
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat"
+                />
+              </div>
+            </div>
+            <button type="submit" className="btn btn-gradient" disabled={loading}>
+              {loading ? 'Creating Account...' : 'Create Account'}
+            </button>
+          </form>
+        )}
+
+        {error && <p className="error-text">{error}</p>}
+      </div>
+    </motion.div>
+  );
+}
