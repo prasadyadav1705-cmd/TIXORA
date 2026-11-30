@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
-const { DatabaseSync } = require('node:sqlite');
 
 /**
  * Unified database adapter supporting PostgreSQL (production via DATABASE_URL)
@@ -26,7 +25,9 @@ class Database {
           : { rejectUnauthorized: false },
       });
       await this.pool.query(SCHEMA_SQL);
+      await this._migratePostgres();
     } else {
+      const { DatabaseSync } = require('node:sqlite');
       if (this.sqlitePath !== ':memory:') {
         fs.mkdirSync(path.dirname(path.resolve(this.sqlitePath)), { recursive: true });
       }
@@ -37,6 +38,24 @@ class Database {
       this.sqlite.exec(SCHEMA_SQL);
       this._migrateSqlite();
     }
+  }
+
+  async _migratePostgres() {
+    await this.pool.query(`
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'USER';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ACTIVE';
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS start_time TEXT NOT NULL DEFAULT '';
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS end_time TEXT NOT NULL DEFAULT '';
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS price DOUBLE PRECISION NOT NULL DEFAULT 0;
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_info TEXT NOT NULL DEFAULT '';
+      ALTER TABLE holds ADD COLUMN IF NOT EXISTS seat_numbers TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS seat_numbers TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS amount DOUBLE PRECISION NOT NULL DEFAULT 0;
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'QR';
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_ref TEXT NOT NULL DEFAULT '';
+      ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'PAID';
+    `);
   }
 
   _migrateSqlite() {
