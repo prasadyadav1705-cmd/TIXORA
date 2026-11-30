@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Lock, UserPlus } from 'lucide-react';
+import { Lock, UserPlus, Eye, EyeOff } from 'lucide-react';
+import { UserRole } from '../types';
 
 interface AuthViewProps {
   mode: 'login' | 'signup';
@@ -13,6 +14,7 @@ interface AuthViewProps {
     email: string;
     password: string;
     confirmPassword: string;
+    role: Extract<UserRole, 'USER' | 'ORGANISER'>;
   }) => void;
 }
 
@@ -27,11 +29,15 @@ export function AuthView({
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
+  const [showLoginPass, setShowLoginPass] = useState(false);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [role, setRole] = useState<'USER' | 'ORGANISER'>('USER');
+  const [showSignupPass, setShowSignupPass] = useState(false);
+  const [showConfirmPass, setShowConfirmPass] = useState(false);
 
   function submitLogin(e: FormEvent) {
     e.preventDefault();
@@ -40,7 +46,7 @@ export function AuthView({
 
   function submitSignup(e: FormEvent) {
     e.preventDefault();
-    onSignup({ name, email, password, confirmPassword });
+    onSignup({ name, email, password, confirmPassword, role });
   }
 
   return (
@@ -48,7 +54,7 @@ export function AuthView({
       initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25 }}
-      style={{ maxWidth: 460, margin: '48px auto' }}
+      style={{ maxWidth: 470, margin: '44px auto' }}
     >
       <div className="glass-card glass-card-glow">
         <div style={{ textAlign: 'center', marginBottom: 20 }}>
@@ -58,7 +64,7 @@ export function AuthView({
           <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
             {mode === 'login'
               ? 'Sign in to discover events and manage your bookings.'
-              : 'Every Seat. Every Moment. Register for instant event reservations.'}
+              : 'Every Seat. Every Moment. Register as a User or Organiser.'}
           </p>
         </div>
 
@@ -94,14 +100,24 @@ export function AuthView({
             </div>
             <div className="field">
               <label htmlFor="auth-login-pass">Password</label>
-              <input
-                id="auth-login-pass"
-                type="password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="current-password"
-              />
+              <div className="password-wrap">
+                <input
+                  id="auth-login-pass"
+                  type={showLoginPass ? 'text' : 'password'}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  className="password-eye-btn"
+                  aria-label={showLoginPass ? 'Hide password' : 'Show password'}
+                  onClick={() => setShowLoginPass((v) => !v)}
+                >
+                  {showLoginPass ? <EyeOff size={18} color="#ffffff" /> : <Eye size={18} color="#ffffff" />}
+                </button>
+              </div>
             </div>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--muted)', cursor: 'pointer' }}>
               <input
@@ -115,6 +131,45 @@ export function AuthView({
             <button type="submit" className="btn btn-gradient" disabled={loading}>
               {loading ? 'Signing in...' : 'Login to TIXORA'}
             </button>
+
+            <div className="capacity-box" style={{ marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8 }}>
+                Quick Demo Logins (1-Click Fill):
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-glass btn-sm"
+                  onClick={() => {
+                    setLoginEmail('user@tixora.com');
+                    setLoginPassword('User@123456');
+                  }}
+                >
+                  User
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-glass btn-sm"
+                  onClick={() => {
+                    setLoginEmail('organiser@tixora.com');
+                    setLoginPassword('Organiser@123456');
+                  }}
+                >
+                  Organiser
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-glass btn-sm"
+                  onClick={() => {
+                    setLoginEmail('admin@tixora.com');
+                    setLoginPassword('Admin@123456');
+                  }}
+                >
+                  Admin
+                </button>
+              </div>
+            </div>
+
             <p className="muted" style={{ fontSize: 12.5, textAlign: 'center', margin: 0 }}>
               Don&apos;t have an account?{' '}
               <button
@@ -148,26 +203,57 @@ export function AuthView({
                 placeholder="you@example.com"
               />
             </div>
+            <div className="field">
+              <label htmlFor="auth-signup-role">Account Role</label>
+              <select
+                id="auth-signup-role"
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'USER' | 'ORGANISER')}
+              >
+                <option value="USER">User (Browse &amp; Book Tickets)</option>
+                <option value="ORGANISER">Organiser (Create &amp; Manage Events)</option>
+              </select>
+            </div>
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="auth-signup-pass">Password</label>
-                <input
-                  id="auth-signup-pass"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min 6 chars"
-                />
+                <div className="password-wrap">
+                  <input
+                    id="auth-signup-pass"
+                    type={showSignupPass ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Min 6 chars"
+                  />
+                  <button
+                    type="button"
+                    className="password-eye-btn"
+                    aria-label={showSignupPass ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowSignupPass((v) => !v)}
+                  >
+                    {showSignupPass ? <EyeOff size={17} color="#ffffff" /> : <Eye size={17} color="#ffffff" />}
+                  </button>
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="auth-signup-confirm">Confirm Password</label>
-                <input
-                  id="auth-signup-confirm"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat"
-                />
+                <div className="password-wrap">
+                  <input
+                    id="auth-signup-confirm"
+                    type={showConfirmPass ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Repeat"
+                  />
+                  <button
+                    type="button"
+                    className="password-eye-btn"
+                    aria-label={showConfirmPass ? 'Hide password' : 'Show password'}
+                    onClick={() => setShowConfirmPass((v) => !v)}
+                  >
+                    {showConfirmPass ? <EyeOff size={17} color="#ffffff" /> : <Eye size={17} color="#ffffff" />}
+                  </button>
+                </div>
               </div>
             </div>
             <button type="submit" className="btn btn-gradient" disabled={loading}>

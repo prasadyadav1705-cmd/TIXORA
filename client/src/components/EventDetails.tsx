@@ -1,36 +1,42 @@
 import { motion } from 'framer-motion';
-import { ArrowLeft, Calendar, MapPin, ShieldCheck, Clock } from 'lucide-react';
+import { ArrowLeft, Calendar, MapPin, QrCode, Clock } from 'lucide-react';
 import { EventItem, HoldItem } from '../types';
 import { formatRemaining, getEventCover } from '../utils/eventMedia';
 
 interface EventDetailsProps {
   event: EventItem;
-  seatCount: number;
+  selectedSeats: number[];
   ttlSeconds: number;
   busy: boolean;
   activeHoldForEvent?: HoldItem;
   now: number;
-  onSeatCountChange: (n: number) => void;
+  onToggleSeat: (seatNum: number) => void;
+  onClearSeats: () => void;
   onTtlChange: (ttl: number) => void;
   onReserveHold: () => void;
-  onConfirmHold: (holdId: string) => void;
+  onOpenQrPay: (hold: HoldItem) => void;
   onBack: () => void;
 }
 
 export function EventDetails({
   event,
-  seatCount,
+  selectedSeats,
   ttlSeconds,
   busy,
   activeHoldForEvent,
   now,
-  onSeatCountChange,
+  onToggleSeat,
+  onClearSeats,
   onTtlChange,
   onReserveHold,
-  onConfirmHold,
+  onOpenQrPay,
   onBack,
 }: EventDetailsProps) {
   const soldOut = event.available <= 0;
+  const heldSet = new Set(event.held_seats || []);
+  const confirmedSet = new Set(event.confirmed_seats || []);
+  const selectedSet = new Set(selectedSeats);
+  const totalPreview = ((event.price || 0) * selectedSeats.length).toFixed(2);
 
   return (
     <motion.div
@@ -62,6 +68,7 @@ export function EventDetails({
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Calendar size={15} color="#a78bfa" /> {event.event_date || 'Date TBA'}
                 {event.start_time ? ` · ${event.start_time}` : ''}
+                {event.end_time ? `–${event.end_time}` : ''}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <MapPin size={15} color="#38bdf8" /> {event.venue || 'Venue TBA'}
@@ -91,65 +98,87 @@ export function EventDetails({
               <div className="stat-value" style={{ color: 'var(--warning)' }}>{event.active_holds}</div>
             </div>
             <div className="stat-box">
-              <div className="stat-label">Confirmed</div>
+              <div className="stat-label">Confirmed Locked</div>
               <div className="stat-value" style={{ color: '#a78bfa' }}>{event.confirmed_bookings}</div>
             </div>
           </div>
 
           <div className="glass-card" style={{ marginTop: 22, background: 'rgba(7, 8, 18, 0.55)' }}>
-            <h3 style={{ margin: '0 0 6px' }}>Interactive Seat Reservation</h3>
-            <p className="muted" style={{ fontSize: 13 }}>
-              Visual preview of up to 60 seats. Every hold is protected by database row locking (G1).
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h3 style={{ margin: '0 0 4px' }}>Select Your Seats</h3>
+                <p className="muted" style={{ fontSize: 13, margin: 0 }}>
+                  Click any available seat below. Held and confirmed seats are locked by the database and cannot be selected by other users.
+                </p>
+              </div>
+              {selectedSeats.length > 0 && (
+                <button type="button" className="btn btn-glass btn-sm" onClick={onClearSeats}>
+                  Clear Selection
+                </button>
+              )}
+            </div>
 
             <div className="seat-legend">
               <span className="legend-item">
                 <span className="legend-dot" style={{ background: 'rgba(255,255,255,0.06)' }} /> Available
               </span>
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: 'rgba(245,158,11,0.35)', borderColor: '#f59e0b' }} /> Temporarily Held
+                <span className="legend-dot" style={{ background: 'rgba(245,158,11,0.35)', borderColor: '#f59e0b' }} /> Held (Locked 2m)
               </span>
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: 'rgba(16,185,129,0.35)', borderColor: '#10b981' }} /> Confirmed
+                <span className="legend-dot" style={{ background: 'rgba(16,185,129,0.35)', borderColor: '#10b981' }} /> Confirmed (Sold)
               </span>
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: 'var(--gradient)', borderColor: '#a78bfa' }} /> Selected ({seatCount})
+                <span className="legend-dot" style={{ background: 'var(--gradient)', borderColor: '#c4b5fd' }} /> Your Selection ({selectedSeats.length})
               </span>
             </div>
 
             <div className="seat-map">
-              {Array.from({ length: Math.min(event.capacity, 60) }, (_, idx) => {
+              {Array.from({ length: event.capacity }, (_, idx) => {
                 const seatNum = idx + 1;
-                let cls = 'seat-dot';
-                if (seatNum <= event.confirmed_bookings) cls += ' confirmed';
-                else if (seatNum <= event.confirmed_bookings + event.active_holds) cls += ' held';
-                else if (seatNum <= event.confirmed_bookings + event.active_holds + seatCount)
-                  cls += ' selected';
+                const isConfirmed = confirmedSet.has(seatNum);
+                const isHeld = heldSet.has(seatNum);
+                const isSelected = selectedSet.has(seatNum);
+
+                let cls = 'seat-btn';
+                if (isConfirmed) cls += ' confirmed';
+                else if (isHeld) cls += ' held';
+                else if (isSelected) cls += ' selected';
+
                 return (
-                  <div key={seatNum} className={cls} title={`Seat ${seatNum}`}>
-                    {seatNum}
-                  </div>
+                  <button
+                    key={seatNum}
+                    type="button"
+                    className={cls}
+                    disabled={isConfirmed || isHeld}
+                    title={
+                      isConfirmed
+                        ? `Seat #${seatNum} — Confirmed & Locked`
+                        : isHeld
+                        ? `Seat #${seatNum} — Temporarily Held`
+                        : `Click to select Seat #${seatNum}`
+                    }
+                    onClick={() => onToggleSeat(seatNum)}
+                  >
+                    S{seatNum}
+                  </button>
                 );
               })}
             </div>
 
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', marginTop: 18 }}>
-              <div className="stepper">
-                <button
-                  type="button"
-                  disabled={seatCount <= 1}
-                  onClick={() => onSeatCountChange(Math.max(1, seatCount - 1))}
-                >
-                  -
-                </button>
-                <span>{seatCount}</span>
-                <button
-                  type="button"
-                  disabled={seatCount >= event.available}
-                  onClick={() => onSeatCountChange(Math.min(event.available, seatCount + 1))}
-                >
-                  +
-                </button>
+              <div className="capacity-box" style={{ padding: '8px 14px' }}>
+                <span className="muted" style={{ fontSize: 12.5 }}>Selected: </span>
+                <strong>
+                  {selectedSeats.length > 0
+                    ? `Seat${selectedSeats.length > 1 ? 's' : ''} #${selectedSeats.join(', #')}`
+                    : 'None (click seats above)'}
+                </strong>
+                {selectedSeats.length > 0 && event.price > 0 && (
+                  <span style={{ marginLeft: 10, color: '#34d399', fontWeight: 700 }}>
+                    Total: ${totalPreview}
+                  </span>
+                )}
               </div>
 
               <select
@@ -166,10 +195,14 @@ export function EventDetails({
               <button
                 type="button"
                 className="btn btn-gradient"
-                disabled={soldOut || busy}
+                disabled={soldOut || busy || selectedSeats.length === 0}
                 onClick={onReserveHold}
               >
-                {soldOut ? 'Sold Out' : busy ? 'Locking Seats...' : `Book Tickets (${seatCount} Seat${seatCount > 1 ? 's' : ''})`}
+                {soldOut
+                  ? 'Sold Out'
+                  : busy
+                  ? 'Locking Seats...'
+                  : `Hold ${selectedSeats.length} Selected Seat(s)`}
               </button>
             </div>
 
@@ -179,9 +212,12 @@ export function EventDetails({
                 style={{ marginTop: 18, borderColor: 'rgba(245, 158, 11, 0.45)' }}
               >
                 <div>
-                  <strong>Active Hold Ready to Confirm</strong>
+                  <strong>Active Hold Ready for QR Payment</strong>
                   <div className="muted" style={{ fontSize: 13 }}>
-                    {activeHoldForEvent.seats} seat(s) reserved &middot; Confirm before timer hits 00:00
+                    {activeHoldForEvent.seat_numbers?.length
+                      ? `Seats #${activeHoldForEvent.seat_numbers.join(', #')}`
+                      : `${activeHoldForEvent.seats} seat(s)`}{' '}
+                    &middot; Complete QR payment before timer hits 00:00
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -191,11 +227,11 @@ export function EventDetails({
                   </span>
                   <button
                     type="button"
-                    className="btn btn-success btn-sm"
+                    className="btn btn-gradient btn-sm"
                     disabled={busy}
-                    onClick={() => onConfirmHold(activeHoldForEvent.id)}
+                    onClick={() => onOpenQrPay(activeHoldForEvent)}
                   >
-                    <ShieldCheck size={15} /> Confirm Booking
+                    <QrCode size={15} /> Pay via QR &amp; Lock Seats
                   </button>
                 </div>
               </div>

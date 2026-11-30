@@ -85,6 +85,34 @@ class Database {
     if (!eventCols.some((c) => c.name === 'price')) {
       this.sqlite.exec(`ALTER TABLE events ADD COLUMN price DOUBLE PRECISION NOT NULL DEFAULT 0`);
     }
+    if (!eventCols.some((c) => c.name === 'end_time')) {
+      this.sqlite.exec(`ALTER TABLE events ADD COLUMN end_time TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!eventCols.some((c) => c.name === 'contact_info')) {
+      this.sqlite.exec(`ALTER TABLE events ADD COLUMN contact_info TEXT NOT NULL DEFAULT ''`);
+    }
+
+    const holdCols = this.sqlite.prepare(`PRAGMA table_info(holds)`).all();
+    if (!holdCols.some((c) => c.name === 'seat_numbers')) {
+      this.sqlite.exec(`ALTER TABLE holds ADD COLUMN seat_numbers TEXT NOT NULL DEFAULT '[]'`);
+    }
+
+    const bookingCols = this.sqlite.prepare(`PRAGMA table_info(bookings)`).all();
+    if (!bookingCols.some((c) => c.name === 'seat_numbers')) {
+      this.sqlite.exec(`ALTER TABLE bookings ADD COLUMN seat_numbers TEXT NOT NULL DEFAULT '[]'`);
+    }
+    if (!bookingCols.some((c) => c.name === 'amount')) {
+      this.sqlite.exec(`ALTER TABLE bookings ADD COLUMN amount DOUBLE PRECISION NOT NULL DEFAULT 0`);
+    }
+    if (!bookingCols.some((c) => c.name === 'payment_method')) {
+      this.sqlite.exec(`ALTER TABLE bookings ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'QR'`);
+    }
+    if (!bookingCols.some((c) => c.name === 'payment_ref')) {
+      this.sqlite.exec(`ALTER TABLE bookings ADD COLUMN payment_ref TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!bookingCols.some((c) => c.name === 'payment_status')) {
+      this.sqlite.exec(`ALTER TABLE bookings ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'PAID'`);
+    }
   }
 
   async close() {
@@ -209,8 +237,10 @@ CREATE TABLE IF NOT EXISTS events (
   venue TEXT NOT NULL DEFAULT '',
   event_date TEXT NOT NULL DEFAULT '',
   start_time TEXT NOT NULL DEFAULT '',
+  end_time TEXT NOT NULL DEFAULT '',
   image_url TEXT NOT NULL DEFAULT '',
   price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  contact_info TEXT NOT NULL DEFAULT '',
   capacity INTEGER NOT NULL CHECK (capacity > 0),
   active_holds INTEGER NOT NULL DEFAULT 0 CHECK (active_holds >= 0),
   confirmed_bookings INTEGER NOT NULL DEFAULT 0 CHECK (confirmed_bookings >= 0),
@@ -223,6 +253,7 @@ CREATE TABLE IF NOT EXISTS holds (
   event_id TEXT NOT NULL REFERENCES events(id),
   user_id TEXT NOT NULL REFERENCES users(id),
   seats INTEGER NOT NULL CHECK (seats > 0),
+  seat_numbers TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'CONFIRMED', 'CANCELLED', 'EXPIRED')),
   expires_at BIGINT NOT NULL,
   created_at BIGINT NOT NULL,
@@ -241,6 +272,11 @@ CREATE TABLE IF NOT EXISTS bookings (
   event_id TEXT NOT NULL REFERENCES events(id),
   user_id TEXT NOT NULL REFERENCES users(id),
   seats INTEGER NOT NULL CHECK (seats > 0),
+  seat_numbers TEXT NOT NULL DEFAULT '[]',
+  amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+  payment_method TEXT NOT NULL DEFAULT 'QR',
+  payment_ref TEXT NOT NULL DEFAULT '',
+  payment_status TEXT NOT NULL DEFAULT 'PAID',
   status TEXT NOT NULL CHECK (status IN ('CONFIRMED', 'CANCELLED')),
   idempotency_key TEXT NOT NULL,
   created_at BIGINT NOT NULL,
@@ -249,6 +285,19 @@ CREATE TABLE IF NOT EXISTS bookings (
 
 CREATE INDEX IF NOT EXISTS idx_bookings_user_created
   ON bookings (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS event_seat_locks (
+  event_id TEXT NOT NULL REFERENCES events(id),
+  seat_number INTEGER NOT NULL CHECK (seat_number > 0),
+  hold_id TEXT NOT NULL REFERENCES holds(id),
+  booking_id TEXT,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL CHECK (status IN ('HELD', 'CONFIRMED')),
+  PRIMARY KEY (event_id, seat_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_seat_locks_hold
+  ON event_seat_locks (hold_id);
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (
   user_id TEXT NOT NULL REFERENCES users(id),

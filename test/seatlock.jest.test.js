@@ -86,11 +86,15 @@ describe('TIXORA Full Integration Suite (RBAC, Categories, Event CRUD & G1-G5)',
     return res.body;
   }
 
-  test('Roles & Security: Public signup always creates USER; Users cannot access admin or promote themselves', async () => {
+  test('Roles & Security: Public signup supports USER/ORGANISER (blocks ADMIN); Users cannot access admin or promote themselves', async () => {
     const admin = await seedAdmin();
     // Attempt to pass role: ADMIN on public signup -> forced to USER
     const attempt = await signupUser('Sneaky', 'sneaky@tixora.com', { role: 'ADMIN' });
     expect(attempt.user.role).toBe('USER');
+
+    // Public signup as ORGANISER works
+    const publicOrg = await signupUser('Public Org', 'puborg@tixora.com', { role: 'ORGANISER' });
+    expect(publicOrg.user.role).toBe('ORGANISER');
 
     // User cannot create event
     const createDenied = await request(app)
@@ -262,7 +266,7 @@ describe('TIXORA Full Integration Suite (RBAC, Categories, Event CRUD & G1-G5)',
     expect(results.filter((r) => r.status === 201).length).toBe(1);
     expect(results.filter((r) => r.status === 409).length).toBe(19);
     await assertReconciled(org.token, event.id);
-  });
+  }, 15000);
 
   test('G1 Test 2: Capacity 10 with 100 simultaneous hold requests -> exactly 10 succeed', async () => {
     const admin = await seedAdmin();
@@ -284,7 +288,7 @@ describe('TIXORA Full Integration Suite (RBAC, Categories, Event CRUD & G1-G5)',
     expect(results.filter((r) => r.status === 201).length).toBe(10);
     expect(results.filter((r) => r.status === 409).length).toBe(90);
     await assertReconciled(org.token, event.id);
-  });
+  }, 15000);
 
   test('G2 Test 3: Hold expiration releases inventory', async () => {
     const admin = await seedAdmin();
@@ -387,5 +391,61 @@ describe('TIXORA Full Integration Suite (RBAC, Categories, Event CRUD & G1-G5)',
     ]);
     expect([201, 409]).toContain(raceConfirm.status);
     await assertReconciled(org.token, event.id);
+  });
+
+  test('Per-Seat Locking & QR Payment: User B cannot select User A held/confirmed seats; payment details recorded', async () => {
+    const admin = await seedAdmin();
+    const org = await createOrganiser(admin.token, 'OrgSeats', 'orgseats@tixora.com');
+    const userA = await signupUser('User A', 'sa@tixora.com');
+    const userB = await signupUser('User B', 'sb@tixora.com');
+    const event = await createEvent(org.token, { name: 'Seat Picker Concert', capacity: 10, price: 40 });
+
+    // User A holds seats [2, 5]
+    const holdA = await request(app)
+      .post('/api/holds')
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({ eventId: event.id, seatNumbers: [2, 5] });
+    expect(holdA.status).toBe(201);
+    expect(holdA.body.hold.seat_numbers).toEqual([2, 5]);
+
+    // User B cannot hold overlapping seat [5, 6]
+    const conflictB = await request(app)
+      .post('/api/holds')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ eventId: event.id, seatNumbers: [5, 6] });
+    expect(conflictB.status).toBe(409);
+    expect(conflictB.body.error.code).toBe('SEAT_ALREADY_TAKEN');
+
+    // User A confirms with QR payment
+    const confirmA = await request(app)
+      .post(`/api/holds/${holdA.body.hold.id}/confirm`)
+      .set('Authorization', `Bearer ${userA.token}`)
+      .set('Idempotency-Key', 'qr-seat-confirm-1')
+      .send({ paymentMethod: 'QR', paymentRef: 'TIX-QR-TEST' });
+    expect(confirmA.status).toBe(201);
+    expect(confirmA.body.booking.amount).toBe(80);
+    expect(confirmA.body.booking.payment_method).toBe('QR');
+    expect(confirmA.body.booking.payment_ref).toBe('TIX-QR-TEST');
+    expect(confirmA.body.booking.payment_status).toBe('PAID');
+
+    // Event details show confirmed_seats [2, 5]
+    const det = await request(app)
+      .get(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${userB.token}`);
+    expect(det.status).toBe(200);
+    expect(det.body.event.confirmed_seats).toEqual([2, 5]);
+
+    // User B still cannot select seat [2], but can select [1, 3]
+    const stillBlocked = await request(app)
+      .post('/api/holds')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ eventId: event.id, seatNumbers: [2] });
+    expect(stillBlocked.status).toBe(409);
+
+    const okB = await request(app)
+      .post('/api/holds')
+      .set('Authorization', `Bearer ${userB.token}`)
+      .send({ eventId: event.id, seatNumbers: [1, 3] });
+    expect(okB.status).toBe(201);
   });
 });

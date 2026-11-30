@@ -3,7 +3,7 @@ services:
     name: tixora-booking
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm install && npm install --prefix client && npm run build
     startCommand: npm start
     envVars:
       - key: NODE_VERSION

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Sparkles, Compass, ArrowRight, RefreshCw } from 'lucide-react';
+import { Search, Sparkles, Compass, ArrowRight, RefreshCw, ShieldCheck, Clock, Repeat, Star, Music, Trophy, Cpu, Wrench, Mic, Bus } from 'lucide-react';
 import { apiFetch, ApiError } from './api';
 import { BookingItem, EventItem, HoldItem, User, UserRole, UserStatus } from './types';
 import { Navbar, PageRoute } from './components/Navbar';
@@ -12,6 +12,7 @@ import { OrganiserDashboard, EventPayload } from './components/OrganiserDashboar
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthView } from './components/AuthView';
 import { AboutSection } from './components/AboutSection';
+import { QrPaymentModal } from './components/QrPaymentModal';
 import { EVENT_CATEGORIES, HERO_BG_IMAGE } from './utils/eventMedia';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -36,7 +37,9 @@ export default function App() {
   const [now, setNow] = useState(() => Date.now());
   const [toast, setToast] = useState<{ message: string; type: 'info' | 'success' | 'error' } | null>(null);
 
-  const [seatInputs, setSeatInputs] = useState<Record<string, number>>({});
+  const [selectedSeatsMap, setSelectedSeatsMap] = useState<Record<string, number[]>>({});
+  const [detailedEvent, setDetailedEvent] = useState<EventItem | null>(null);
+  const [qrHold, setQrHold] = useState<HoldItem | null>(null);
   const [ttlInputs, setTtlInputs] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reconcileResult, setReconcileResult] = useState<Record<string, string>>({});
@@ -182,7 +185,8 @@ export default function App() {
 
   const activeHolds = useMemo(() => holds.filter((h) => h.status === 'ACTIVE'), [holds]);
   const featuredEvents = useMemo(() => events.slice(0, 3), [events]);
-  const trendingEvents = useMemo(
+  const upcomingEvents = useMemo(() => events.slice(0, 3), [events]);
+  const popularEvents = useMemo(
     () =>
       [...events]
         .sort((a, b) => b.confirmed_bookings + b.active_holds - (a.confirmed_bookings + a.active_holds))
@@ -194,9 +198,31 @@ export default function App() {
     [events, user]
   );
   const selectedEvent = useMemo(
-    () => events.find((e) => e.id === selectedEventId) || null,
-    [events, selectedEventId]
+    () =>
+      detailedEvent && detailedEvent.id === selectedEventId
+        ? detailedEvent
+        : events.find((e) => e.id === selectedEventId) || null,
+    [detailedEvent, events, selectedEventId]
   );
+
+  const loadEventDetails = useCallback(
+    async (eventId: string) => {
+      if (!token) return;
+      try {
+        const res = await apiFetch<{ event: EventItem }>(`/api/events/${eventId}`, {}, token);
+        setDetailedEvent(res.event);
+      } catch (_) {
+        // ignore
+      }
+    },
+    [token]
+  );
+
+  useEffect(() => {
+    if (route === 'details' && selectedEventId && user) {
+      loadEventDetails(selectedEventId);
+    }
+  }, [route, selectedEventId, user, loadEventDetails]);
   const activeHoldForSelected = useMemo(
     () => (selectedEvent ? activeHolds.find((h) => h.event_id === selectedEvent.id) : undefined),
     [activeHolds, selectedEvent]
@@ -249,6 +275,7 @@ export default function App() {
     email: string;
     password: string;
     confirmPassword: string;
+    role: 'USER' | 'ORGANISER';
   }) {
     setAuthError('');
     const name = payload.name.trim();
@@ -274,12 +301,13 @@ export default function App() {
           email,
           password: payload.password,
           confirmPassword: payload.confirmPassword,
+          role: payload.role,
         }),
       });
       localStorage.setItem('tixora_token', data.token);
       setToken(data.token);
       setUser(data.user);
-      setRoute('explore');
+      setRoute(data.user.role === 'ORGANISER' ? 'organiser' : 'explore');
       showToast(`Account created! Welcome to TIXORA, ${data.user.name}.`, 'success');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Registration failed');
@@ -356,26 +384,35 @@ export default function App() {
   }
 
   async function placeHold(eventId: string) {
-    const seatCount = seatInputs[eventId] || 1;
+    const seatNumbers = selectedSeatsMap[eventId] || [];
+    if (seatNumbers.length === 0) {
+      showToast('Please select at least one available seat first.', 'error');
+      return;
+    }
     const ttlSeconds = ttlInputs[eventId] || 120;
     setBusyId(eventId);
     try {
-      await apiFetch(
+      const res = await apiFetch<{ hold: HoldItem; event: EventItem }>(
         '/api/holds',
-        { method: 'POST', body: JSON.stringify({ eventId, seatCount, ttlSeconds }) },
+        { method: 'POST', body: JSON.stringify({ eventId, seatNumbers, ttlSeconds }) },
         token
       );
-      showToast(`Held ${seatCount} seat(s) for ${ttlSeconds}s! Confirm before timer expires.`, 'success');
-      await Promise.all([loadEvents(false), loadMyBookings(true)]);
+      setSelectedSeatsMap((p) => ({ ...p, [eventId]: [] }));
+      showToast(
+        `Held Seat(s) #${seatNumbers.join(', #')} for ${ttlSeconds}s! Complete QR payment to lock permanently.`,
+        'success'
+      );
+      setQrHold(res.hold);
+      await Promise.all([loadEvents(false), loadEventDetails(eventId), loadMyBookings(true)]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not place hold', 'error');
-      await loadEvents(false);
+      await Promise.all([loadEvents(false), loadEventDetails(eventId)]);
     } finally {
       setBusyId(null);
     }
   }
 
-  async function confirmHold(holdId: string) {
+  async function confirmHold(holdId: string, paymentMethod = 'QR', paymentRef?: string) {
     setBusyId(holdId);
     try {
       if (!confirmKeysRef.current[holdId]) {
@@ -383,11 +420,20 @@ export default function App() {
       }
       await apiFetch(
         `/api/holds/${holdId}/confirm`,
-        { method: 'POST', headers: { 'Idempotency-Key': confirmKeysRef.current[holdId] } },
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': confirmKeysRef.current[holdId] },
+          body: JSON.stringify({ paymentMethod, paymentRef }),
+        },
         token
       );
-      showToast('Ticket booking confirmed!', 'success');
-      await Promise.all([loadMyBookings(), loadEvents(false)]);
+      setQrHold(null);
+      showToast('Payment verified! Seats are now confirmed and locked.', 'success');
+      await Promise.all([
+        loadMyBookings(),
+        loadEvents(false),
+        selectedEventId ? loadEventDetails(selectedEventId) : Promise.resolve(),
+      ]);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Confirmation failed', 'error');
       await loadMyBookings();
@@ -476,10 +522,10 @@ export default function App() {
                     <Sparkles size={14} /> TIXORA &middot; Every Seat. Every Moment.
                   </span>
                   <h2 className="hero-headline">
-                    Your Next <span className="text-gradient">Unforgettable Experience</span> Starts Here.
+                    Discover Events. <span className="text-gradient">Reserve Your Moments.</span>
                   </h2>
                   <p className="hero-subtitle">
-                    Discover Events. Reserve Seats. Create Memories. Powered by database-locked
+                    Smart Event Ticket Booking &amp; Reservation Platform. Powered by database-locked
                     concurrency, 120-second atomic holds, and idempotent ticket confirmation.
                   </p>
 
@@ -519,6 +565,45 @@ export default function App() {
                 </div>
               </section>
 
+              {/* Explore Categories */}
+              <section className="section-block">
+                <div className="section-header">
+                  <div>
+                    <h2>Explore Categories</h2>
+                    <p className="muted">Jump straight into live events across every experience.</p>
+                  </div>
+                </div>
+                <div className="grid-3">
+                  {[
+                    { name: 'Music', icon: Music },
+                    { name: 'Concert', icon: Sparkles },
+                    { name: 'Sports', icon: Trophy },
+                    { name: 'Technology', icon: Cpu },
+                    { name: 'Workshops', icon: Wrench },
+                    { name: 'Conferences', icon: Mic },
+                    { name: 'Bus', icon: Bus },
+                  ].map((c) => {
+                    const Icon = c.icon;
+                    return (
+                      <button
+                        key={c.name}
+                        type="button"
+                        className="category-tile"
+                        onClick={() => {
+                          setCategoryFilter(c.name);
+                          navigateTo('categories');
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 700, fontSize: 16 }}>
+                          <Icon size={18} color="#a78bfa" /> {c.name}
+                        </span>
+                        <ArrowRight size={16} color="#9ca3c9" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               {user ? (
                 <>
                   {featuredEvents.length > 0 && (
@@ -549,20 +634,41 @@ export default function App() {
                     </section>
                   )}
 
-                  {trendingEvents.length > 0 && (
+                  {upcomingEvents.length > 0 && (
                     <section className="section-block">
                       <div className="section-header">
                         <div>
-                          <h2>Trending Now</h2>
+                          <h2>Upcoming Events</h2>
+                          <p className="muted">Reserve your seat before capacity fills.</p>
+                        </div>
+                      </div>
+                      <div className="events-grid">
+                        {upcomingEvents.map((ev) => (
+                          <EventCard
+                            key={`up-${ev.id}`}
+                            event={ev}
+                            tag="Upcoming"
+                            onViewDetails={openEventDetails}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {popularEvents.length > 0 && (
+                    <section className="section-block">
+                      <div className="section-header">
+                        <div>
+                          <h2>Popular Events</h2>
                           <p className="muted">Most reserved seats across live venues.</p>
                         </div>
                       </div>
                       <div className="events-grid">
-                        {trendingEvents.map((ev) => (
+                        {popularEvents.map((ev) => (
                           <EventCard
-                            key={ev.id}
+                            key={`pop-${ev.id}`}
                             event={ev}
-                            tag="Trending"
+                            tag="Popular"
                             onViewDetails={openEventDetails}
                           />
                         ))}
@@ -570,9 +676,86 @@ export default function App() {
                     </section>
                   )}
                 </>
-              ) : (
-                <AboutSection />
-              )}
+              ) : null}
+
+              {/* How TIXORA Works */}
+              <section className="section-block">
+                <div className="section-header">
+                  <div>
+                    <h2>How TIXORA Works</h2>
+                    <p className="muted">Three atomic steps from discovery to your digital ticket.</p>
+                  </div>
+                </div>
+                <div className="grid-3">
+                  <div className="glass-card">
+                    <ShieldCheck size={22} color="#a78bfa" />
+                    <h3 style={{ margin: '10px 0 6px' }}>1. Select &amp; Lock Seats</h3>
+                    <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                      Choose your seats. Database row locks guarantee zero overselling under rush traffic.
+                    </p>
+                  </div>
+                  <div className="glass-card">
+                    <Clock size={22} color="#38bdf8" />
+                    <h3 style={{ margin: '10px 0 6px' }}>2. 120-Second Hold</h3>
+                    <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                      Your seats are held exclusively for 2 minutes; lapsed holds auto-release back to inventory.
+                    </p>
+                  </div>
+                  <div className="glass-card">
+                    <Repeat size={22} color="#34d399" />
+                    <h3 style={{ margin: '10px 0 6px' }}>3. Idempotent Ticket</h3>
+                    <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                      Confirm with a unique Idempotency-Key so network retries never double-book or double-charge.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* Platform Statistics */}
+              <section className="section-block">
+                <div className="stat-grid">
+                  <div className="stat-box">
+                    <div className="stat-label">Oversell Rate</div>
+                    <div className="stat-value" style={{ color: 'var(--success)' }}>0.00%</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Hold TTL</div>
+                    <div className="stat-value" style={{ color: '#a78bfa' }}>120s</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Guarantees Verified</div>
+                    <div className="stat-value" style={{ color: '#38bdf8' }}>G1–G5</div>
+                  </div>
+                  <div className="stat-box">
+                    <div className="stat-label">Live Events</div>
+                    <div className="stat-value">{events.length}</div>
+                  </div>
+                </div>
+              </section>
+
+              {/* Customer Testimonials */}
+              <section className="section-block">
+                <div className="section-header">
+                  <div>
+                    <h2>Trusted by Event-Goers &amp; Organisers</h2>
+                  </div>
+                </div>
+                <div className="grid-3">
+                  {[
+                    { quote: 'Zero double-bookings even when 500 fans rushed our concert drop at noon.', author: 'Maya K., Festival Organiser' },
+                    { quote: 'The 2-minute hold countdown gave me peace of mind while checking out.', author: 'Rohan S., Concert Attendee' },
+                    { quote: 'Clean inventory reconciliation and instant organiser analytics.', author: 'Elena P., Tech Summit Lead' },
+                  ].map((t) => (
+                    <div key={t.author} className="glass-card">
+                      <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+                        {[1, 2, 3, 4, 5].map((n) => <Star key={n} size={14} fill="#fbbf24" color="#fbbf24" />)}
+                      </div>
+                      <p style={{ margin: '0 0 10px', fontSize: 14 }}>&ldquo;{t.quote}&rdquo;</p>
+                      <div className="muted" style={{ fontSize: 12.5 }}>{t.author}</div>
+                    </div>
+                  ))}
+                </div>
+              </section>
             </motion.div>
           )}
 
@@ -648,19 +831,28 @@ export default function App() {
             <EventDetails
               key="details"
               event={selectedEvent}
-              seatCount={seatInputs[selectedEvent.id] ?? 1}
+              selectedSeats={selectedSeatsMap[selectedEvent.id] || []}
               ttlSeconds={ttlInputs[selectedEvent.id] ?? 120}
               busy={busyId === selectedEvent.id}
               activeHoldForEvent={activeHoldForSelected}
               now={now}
-              onSeatCountChange={(n) =>
-                setSeatInputs((p) => ({ ...p, [selectedEvent.id]: n }))
+              onToggleSeat={(seatNum) =>
+                setSelectedSeatsMap((p) => {
+                  const cur = p[selectedEvent.id] || [];
+                  const next = cur.includes(seatNum)
+                    ? cur.filter((s) => s !== seatNum)
+                    : [...cur, seatNum].sort((a, b) => a - b);
+                  return { ...p, [selectedEvent.id]: next };
+                })
+              }
+              onClearSeats={() =>
+                setSelectedSeatsMap((p) => ({ ...p, [selectedEvent.id]: [] }))
               }
               onTtlChange={(ttl) =>
                 setTtlInputs((p) => ({ ...p, [selectedEvent.id]: ttl }))
               }
               onReserveHold={() => placeHold(selectedEvent.id)}
-              onConfirmHold={confirmHold}
+              onOpenQrPay={(h) => setQrHold(h)}
               onBack={() => setRoute('explore')}
             />
           )}
@@ -673,7 +865,7 @@ export default function App() {
               now={now}
               busyId={busyId}
               onRefresh={() => loadMyBookings()}
-              onConfirmHold={confirmHold}
+              onOpenQrPay={(h) => setQrHold(h)}
               onCancelHold={cancelHold}
               onCancelBooking={cancelBooking}
             />
@@ -703,6 +895,7 @@ export default function App() {
                     ? 'my-events'
                     : 'overview'
                 }
+                user={user}
                 events={user.role === 'ADMIN' ? events : myOrganisedEvents}
                 reconcileResult={reconcileResult}
                 eventAttendees={eventAttendees}
@@ -711,6 +904,7 @@ export default function App() {
                 onDeleteEvent={handleDeleteEvent}
                 onLoadAttendees={handleLoadAttendees}
                 onVerifyReconcile={verifyReconcile}
+                onLogout={handleLogout}
               />
             )}
 
@@ -766,6 +960,20 @@ export default function App() {
         </span>
         <span>Discover Events. Reserve Seats. Create Memories.</span>
       </footer>
+
+      {qrHold && (
+        <QrPaymentModal
+          hold={qrHold}
+          now={now}
+          busy={busyId === qrHold.id}
+          onConfirmPaid={(holdId, method, payRef) => confirmHold(holdId, method, payRef)}
+          onReleaseHold={(holdId) => {
+            setQrHold(null);
+            cancelHold(holdId);
+          }}
+          onClose={() => setQrHold(null)}
+        />
+      )}
 
       {toast && <div className={`toast ${toast.type}`}>{toast.message}</div>}
     </>

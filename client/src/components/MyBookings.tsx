@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Clock, CheckCircle2, XCircle, RefreshCw } from 'lucide-react';
+import { Clock, QrCode, XCircle, RefreshCw } from 'lucide-react';
 import { BookingItem, HoldItem } from '../types';
 import { formatRemaining } from '../utils/eventMedia';
 
@@ -9,7 +9,7 @@ interface MyBookingsProps {
   now: number;
   busyId: string | null;
   onRefresh: () => void;
-  onConfirmHold: (holdId: string) => void;
+  onOpenQrPay: (hold: HoldItem) => void;
   onCancelHold: (holdId: string) => void;
   onCancelBooking: (bookingId: string) => void;
 }
@@ -20,7 +20,7 @@ export function MyBookings({
   now,
   busyId,
   onRefresh,
-  onConfirmHold,
+  onOpenQrPay,
   onCancelHold,
   onCancelBooking,
 }: MyBookingsProps) {
@@ -32,9 +32,8 @@ export function MyBookings({
       .map((h) => ({
         id: h.id,
         title: h.event_name || h.event_id,
-        date: h.event_date,
-        venue: h.event_venue,
         seats: h.seats,
+        seatNumbers: h.seat_numbers,
         status: `HOLD ${h.status}`,
         time: h.updated_at,
       })),
@@ -43,9 +42,8 @@ export function MyBookings({
       .map((b) => ({
         id: b.id,
         title: b.event_name || b.event_id,
-        date: b.event_date,
-        venue: b.event_venue,
         seats: b.seats,
+        seatNumbers: b.seat_numbers,
         status: 'BOOKING CANCELLED',
         time: b.cancelled_at || b.created_at,
       })),
@@ -63,7 +61,7 @@ export function MyBookings({
         <div>
           <h2>My Digital Tickets &amp; Holds</h2>
           <p className="muted">
-            Confirm active holds within 120 seconds. Retrying confirmation is 100% idempotent (G3).
+            Complete QR payment within 120 seconds to lock your selected seats permanently.
           </p>
         </div>
         <button type="button" className="btn btn-glass btn-sm" onClick={onRefresh}>
@@ -87,7 +85,9 @@ export function MyBookings({
                     <strong style={{ fontSize: 17 }}>{h.event_name || h.event_id}</strong>
                     <div className="muted" style={{ fontSize: 13 }}>
                       {h.event_venue || 'Venue TBA'} &middot; {h.event_date || 'Date TBA'} &middot;{' '}
-                      <strong>{h.seats} seat(s)</strong>
+                      <strong>
+                        {h.seat_numbers?.length ? `Seats #${h.seat_numbers.join(', #')}` : `${h.seats} seat(s)`}
+                      </strong>
                     </div>
                     <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
                       <span className="badge badge-active">ACTIVE HOLD</span>
@@ -101,11 +101,11 @@ export function MyBookings({
                     </span>
                     <button
                       type="button"
-                      className="btn btn-success btn-sm"
+                      className="btn btn-gradient btn-sm"
                       disabled={busyId === h.id}
-                      onClick={() => onConfirmHold(h.id)}
+                      onClick={() => onOpenQrPay(h)}
                     >
-                      <CheckCircle2 size={15} /> {busyId === h.id ? 'Confirming...' : 'Confirm Booking'}
+                      <QrCode size={15} /> {busyId === h.id ? 'Confirming...' : 'Pay via QR & Confirm'}
                     </button>
                     <button
                       type="button"
@@ -137,12 +137,16 @@ export function MyBookings({
                   <strong style={{ fontSize: 17 }}>{b.event_name || b.event_id}</strong>
                   <div className="muted" style={{ fontSize: 13 }}>
                     {b.event_venue || 'Venue TBA'} &middot; {b.event_date || 'Date TBA'} &middot;{' '}
-                    <strong>{b.seats} seat(s)</strong>
+                    <strong>
+                      {b.seat_numbers?.length ? `Seats #${b.seat_numbers.join(', #')}` : `${b.seats} seat(s)`}
+                    </strong>
                   </div>
-                  <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span className="badge badge-confirmed">CONFIRMED</span>
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span className="badge badge-confirmed">CONFIRMED &amp; LOCKED</span>
+                    <span className="badge">{b.payment_method || 'QR'} &middot; ${Number(b.amount || 0).toFixed(2)} &middot; {b.payment_status || 'PAID'}</span>
                     <span className="muted" style={{ fontSize: 12 }}>
                       Ticket Ref: <code>{b.id.slice(0, 8).toUpperCase()}</code>
+                      {b.payment_ref ? ` · PayRef: ${b.payment_ref}` : ''}
                     </span>
                   </div>
                 </div>
@@ -173,7 +177,7 @@ export function MyBookings({
                 <div>
                   <strong>{item.title}</strong>
                   <div className="muted" style={{ fontSize: 13 }}>
-                    {item.seats} seat(s) &middot; Ref: <code>{item.id.slice(0, 8)}</code>
+                    {item.seatNumbers?.length ? `Seats #${item.seatNumbers.join(', #')}` : `${item.seats} seat(s)`} &middot; Ref: <code>{item.id.slice(0, 8)}</code>
                   </div>
                 </div>
                 <span className="badge badge-muted">{item.status}</span>

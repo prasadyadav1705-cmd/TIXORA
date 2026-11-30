@@ -14,10 +14,10 @@ class AuthService {
   }
 
   /**
-   * Public registration ALWAYS creates USER accounts.
-   * Visitors cannot self-assign ADMIN or ORGANISER roles.
+   * Public registration supports USER (default) and ORGANISER.
+   * Visitors cannot self-assign ADMIN; any ADMIN attempt falls back to USER.
    */
-  async signup({ email, name, password, confirmPassword }) {
+  async signup({ email, name, password, confirmPassword, role = 'USER' }) {
     if (!name || typeof name !== 'string' || !name.trim()) {
       throw new AppError(400, 'INVALID_INPUT', 'Full name is required');
     }
@@ -40,16 +40,17 @@ class AuthService {
     const id = crypto.randomUUID();
     const passwordHash = await bcrypt.hash(password, 10);
     const now = Date.now();
-    const role = 'USER';
+    const requestedRole = String(role || 'USER').trim().toUpperCase();
+    const assignedRole = requestedRole === 'ORGANISER' ? 'ORGANISER' : 'USER';
     const status = 'ACTIVE';
 
     await this.db.query(
       `INSERT INTO users (id, email, name, password_hash, role, status, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, normalizedEmail, name.trim(), passwordHash, role, status, now]
+      [id, normalizedEmail, name.trim(), passwordHash, assignedRole, status, now]
     );
 
-    const user = { id, email: normalizedEmail, name: name.trim(), role, status, created_at: now };
+    const user = { id, email: normalizedEmail, name: name.trim(), role: assignedRole, status, created_at: now };
     const token = this.signToken(user);
     return { user, token };
   }

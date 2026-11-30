@@ -20,12 +20,16 @@ export interface EventItem {
   venue: string;
   event_date: string;
   start_time: string;
+  end_time: string;
   image_url: string;
   price: number;
+  contact_info: string;
   capacity: number;
   active_holds: number;
   confirmed_bookings: number;
   available: number;
+  held_seats?: number[];
+  confirmed_seats?: number[];
   created_at: number;
 }
 
@@ -35,10 +39,12 @@ export interface HoldItem {
   event_name?: string;
   event_venue?: string;
   event_date?: string;
+  event_price?: number;
   user_id: string;
   user_name?: string;
   user_email?: string;
   seats: number;
+  seat_numbers: number[];
   status: 'ACTIVE' | 'CONFIRMED' | 'CANCELLED' | 'EXPIRED';
   expires_at: number;
   created_at: number;
@@ -56,6 +62,11 @@ export interface BookingItem {
   user_name?: string;
   user_email?: string;
   seats: number;
+  seat_numbers: number[];
+  amount: number;
+  payment_method: string;
+  payment_ref: string;
+  payment_status: string;
   status: 'CONFIRMED' | 'CANCELLED';
   idempotency_key: string;
   created_at: number;

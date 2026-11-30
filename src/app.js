@@ -7,7 +7,7 @@ const { AppError } = require('./utils/errors');
 
 function createApp({ db, config }) {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '5mb' }));
 
   const authService = new AuthService(db, config.jwtSecret);
   const bookingService = new BookingService(db, {
@@ -81,9 +81,13 @@ function createApp({ db, config }) {
       eventDate,
       start_time,
       startTime,
+      end_time,
+      endTime,
       image_url,
       imageUrl,
       price,
+      contact_info,
+      contactInfo,
       capacity,
     } = req.body || {};
     const event = await bookingService.createEvent({
@@ -94,8 +98,10 @@ function createApp({ db, config }) {
       venue,
       eventDate: event_date ?? eventDate ?? '',
       startTime: start_time ?? startTime ?? '',
+      endTime: end_time ?? endTime ?? '',
       imageUrl: image_url ?? imageUrl ?? '',
       price: price ?? 0,
+      contactInfo: contact_info ?? contactInfo ?? '',
       capacity,
     });
     res.status(201).json({ event });
@@ -119,8 +125,10 @@ function createApp({ db, config }) {
         venue: body.venue,
         eventDate: body.event_date ?? body.eventDate,
         startTime: body.start_time ?? body.startTime,
+        endTime: body.end_time ?? body.endTime,
         imageUrl: body.image_url ?? body.imageUrl,
         price: body.price,
+        contactInfo: body.contact_info ?? body.contactInfo,
         capacity: body.capacity,
       },
     });
@@ -181,22 +189,24 @@ function createApp({ db, config }) {
 
   // Hold routes
   app.post('/api/holds', requireAuth, asyncHandler(async (req, res) => {
-    const { eventId, seatCount, seats, ttlSeconds, ttl_seconds } = req.body || {};
+    const { eventId, seatCount, seats, seatNumbers, seat_numbers, ttlSeconds, ttl_seconds } = req.body || {};
     const result = await bookingService.createHold({
       eventId,
       userId: req.user.id,
       seats: seatCount ?? seats,
+      seatNumbers: seatNumbers ?? seat_numbers,
       ttlSeconds: ttlSeconds ?? ttl_seconds,
     });
     res.status(201).json(result);
   }));
 
   app.post('/api/events/:id/holds', requireAuth, asyncHandler(async (req, res) => {
-    const { seatCount, seats, ttlSeconds, ttl_seconds } = req.body || {};
+    const { seatCount, seats, seatNumbers, seat_numbers, ttlSeconds, ttl_seconds } = req.body || {};
     const result = await bookingService.createHold({
       eventId: req.params.id,
       userId: req.user.id,
       seats: seatCount ?? seats,
+      seatNumbers: seatNumbers ?? seat_numbers,
       ttlSeconds: ttlSeconds ?? ttl_seconds,
     });
     res.status(201).json(result);
@@ -208,6 +218,8 @@ function createApp({ db, config }) {
       holdId: req.params.id,
       userId: req.user.id,
       idempotencyKey,
+      paymentMethod: req.body?.paymentMethod || 'QR',
+      paymentRef: req.body?.paymentRef,
     });
     res.status(result.status).json({
       ...result.body,
