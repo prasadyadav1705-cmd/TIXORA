@@ -448,4 +448,71 @@ describe('TIXORA Full Integration Suite (RBAC, Categories, Event CRUD & G1-G5)',
       .send({ eventId: event.id, seatNumbers: [1, 3] });
     expect(okB.status).toBe(201);
   });
+
+  test('Google Auth: status endpoint and loginOrCreateGoogleUser creates USER, preserves role, and blocks SUSPENDED', async () => {
+    const statusRes = await request(app).get('/api/auth/google/status');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.configured).toBe(false);
+
+    // First Google sign-in creates USER
+    const g1 = await authService.loginOrCreateGoogleUser({
+      email: 'google.fan@tixora.com',
+      name: 'Google Fan',
+    });
+    expect(g1.user.role).toBe('USER');
+    expect(g1.token).toBeTruthy();
+
+    // Repeat Google sign-in returns same user
+    const g2 = await authService.loginOrCreateGoogleUser({
+      email: 'google.fan@tixora.com',
+      name: 'Google Fan',
+    });
+    expect(g2.user.id).toBe(g1.user.id);
+
+    // Suspended user cannot sign in via Google
+    const admin = await seedAdmin();
+    await request(app)
+      .patch(`/api/admin/users/${g1.user.id}/status`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ status: 'SUSPENDED' });
+
+    await expect(
+      authService.loginOrCreateGoogleUser({ email: 'google.fan@tixora.com', name: 'Google Fan' })
+    ).rejects.toMatchObject({ status: 403, code: 'ACCOUNT_SUSPENDED' });
+  });
+
+  test('City Filtering, Live Race Tester & Gate E-Ticket Verifier', async () => {
+    const admin = await seedAdmin();
+    const org = await createOrganiser(admin.token, 'CityOrg', 'cityorg@tixora.com');
+    const user = await signupUser('CityUser', 'cityuser@tixora.com');
+
+    await createEvent(org.token, { name: 'Hyd Show', category: 'Concert', city: 'Hyderabad', venue: 'Shilpakala', capacity: 10 });
+    await createEvent(org.token, { name: 'Blr Tech', category: 'Technology', city: 'Bengaluru', venue: 'TechPlex', capacity: 10 });
+
+    const hydRes = await request(app).get('/api/events?city=Hyderabad').set('Authorization', `Bearer ${user.token}`);
+    expect(hydRes.status).toBe(200);
+    expect(hydRes.body.events.length).toBe(1);
+    expect(hydRes.body.events[0].name).toBe('Hyd Show');
+
+    // Live 10x Race Tester
+    const raceRes = await request(app).post('/api/tester/race').set('Authorization', `Bearer ${org.token}`);
+    expect(raceRes.status).toBe(200);
+    expect(raceRes.body.wins).toBe(1);
+    expect(raceRes.body.rejections).toBe(9);
+    expect(raceRes.body.reconciled).toBe(true);
+
+    // Gate E-Ticket Verifier
+    const hold = await request(app)
+      .post('/api/holds')
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ eventId: hydRes.body.events[0].id, seatNumbers: [1] });
+    const conf = await request(app)
+      .post(`/api/holds/${hold.body.hold.id}/confirm`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', 'gate-verify-1');
+    const verify = await request(app).get(`/api/bookings/${conf.body.booking.id}/verify`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.valid).toBe(true);
+    expect(verify.body.ticket.event_name).toBe('Hyd Show');
+  });
 });

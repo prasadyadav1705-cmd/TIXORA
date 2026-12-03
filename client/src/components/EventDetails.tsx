@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Calendar, MapPin, QrCode, Clock } from 'lucide-react';
 import { EventItem, HoldItem } from '../types';
@@ -16,6 +17,175 @@ interface EventDetailsProps {
   onReserveHold: () => void;
   onOpenQrPay: (hold: HoldItem) => void;
   onBack: () => void;
+}
+
+interface SeatTier {
+  title: string;
+  subtitle: string;
+  seats: { num: number; label: string; className: string }[];
+}
+
+function buildSeatTiers(category: string, capacity: number): { stageLabel: string; tiers: SeatTier[] } {
+  const cat = String(category || '').toLowerCase();
+  const all = Array.from({ length: capacity }, (_, i) => i + 1);
+
+  if (cat === 'bus') {
+    const ladiesEnd = Math.max(1, Math.floor(capacity * 0.25));
+    const gentsEnd = Math.max(ladiesEnd + 1, Math.floor(capacity * 0.65));
+    return {
+      stageLabel: 'BUS DRIVER CABIN (FRONT)',
+      tiers: [
+        {
+          title: 'Ladies Reserved Seats',
+          subtitle: 'Pink Zone (Front Rows)',
+          seats: all.slice(0, ladiesEnd).map((n, idx) => ({
+            num: n,
+            label: `L${idx + 1}`,
+            className: 'bus-ladies',
+          })),
+        },
+        {
+          title: 'Gents / General Seats',
+          subtitle: 'Standard Seater Deck',
+          seats: all.slice(ladiesEnd, gentsEnd).map((n, idx) => ({
+            num: n,
+            label: `G${idx + 1}`,
+            className: 'bus-gents',
+          })),
+        },
+        {
+          title: 'Sleeper Berths',
+          subtitle: 'Upper / Lower Recliner Berths',
+          seats: all.slice(gentsEnd).map((n, idx) => ({
+            num: n,
+            label: `SL${idx + 1}`,
+            className: 'bus-sleeper',
+          })),
+        },
+      ].filter((t) => t.seats.length > 0),
+    };
+  }
+
+  if (cat === 'sports') {
+    const vipEnd = Math.max(1, Math.floor(capacity * 0.15));
+    const lowerEnd = Math.max(vipEnd + 1, Math.floor(capacity * 0.6));
+    return {
+      stageLabel: 'STADIUM PITCH / ARENA',
+      tiers: [
+        {
+          title: 'VIP Pavilion Box',
+          subtitle: 'Front-Row Hospitality',
+          seats: all.slice(0, vipEnd).map((n, idx) => ({
+            num: n,
+            label: `VIP${idx + 1}`,
+            className: 'tier-vip',
+          })),
+        },
+        {
+          title: 'Lower Bowl',
+          subtitle: 'Close-to-Action Tier',
+          seats: all.slice(vipEnd, lowerEnd).map((n, idx) => ({
+            num: n,
+            label: `LB${idx + 1}`,
+            className: 'tier-first',
+          })),
+        },
+        {
+          title: 'Upper Stand',
+          subtitle: 'Panoramic Stadium View',
+          seats: all.slice(lowerEnd).map((n, idx) => ({
+            num: n,
+            label: `UP${idx + 1}`,
+            className: 'tier-balcony',
+          })),
+        },
+      ].filter((t) => t.seats.length > 0),
+    };
+  }
+
+  if (cat === 'technology' || cat === 'conferences' || cat === 'workshops') {
+    const vipEnd = Math.max(1, Math.floor(capacity * 0.2));
+    const stdEnd = Math.max(vipEnd + 1, Math.floor(capacity * 0.7));
+    return {
+      stageLabel: 'MAIN STAGE / SPEAKER PODIUM',
+      tiers: [
+        {
+          title: 'VIP Front Row',
+          subtitle: 'Speaker Lounge Access',
+          seats: all.slice(0, vipEnd).map((n, idx) => ({
+            num: n,
+            label: `VIP${idx + 1}`,
+            className: 'tier-vip',
+          })),
+        },
+        {
+          title: 'Delegate / First Class',
+          subtitle: 'Main Auditorium Floor',
+          seats: all.slice(vipEnd, stdEnd).map((n, idx) => ({
+            num: n,
+            label: `D${idx + 1}`,
+            className: 'tier-first',
+          })),
+        },
+        {
+          title: 'Gallery / Balcony',
+          subtitle: 'Upper Tier Seating',
+          seats: all.slice(stdEnd).map((n, idx) => ({
+            num: n,
+            label: `B${idx + 1}`,
+            className: 'tier-balcony',
+          })),
+        },
+      ].filter((t) => t.seats.length > 0),
+    };
+  }
+
+  // Concert / Music / Movies 4-tier layout
+  const isMovie = cat === 'movies' || cat === 'movie';
+  const vipEnd = Math.max(1, Math.floor(capacity * 0.15));
+  const firstEnd = Math.max(vipEnd + 1, Math.floor(capacity * 0.45));
+  const secondEnd = Math.max(firstEnd + 1, Math.floor(capacity * 0.75));
+  return {
+    stageLabel: isMovie ? 'IMAX / DOLBY CINEMA SCREEN' : 'LIVE STAGE / SCREEN',
+    tiers: [
+      {
+        title: isMovie ? 'VIP Recliner' : 'VIP Seats',
+        subtitle: isMovie ? 'Luxury Lounger Row' : 'Front Row Lounge',
+        seats: all.slice(0, vipEnd).map((n, idx) => ({
+          num: n,
+          label: `VIP${idx + 1}`,
+          className: 'tier-vip',
+        })),
+      },
+      {
+        title: 'First Class',
+        subtitle: 'Prime Acoustic Center',
+        seats: all.slice(vipEnd, firstEnd).map((n, idx) => ({
+          num: n,
+          label: `FC${idx + 1}`,
+          className: 'tier-first',
+        })),
+      },
+      {
+        title: 'Second Class',
+        subtitle: 'Main Floor',
+        seats: all.slice(firstEnd, secondEnd).map((n, idx) => ({
+          num: n,
+          label: `SC${idx + 1}`,
+          className: '',
+        })),
+      },
+      {
+        title: 'Balcony',
+        subtitle: 'Elevated Panoramic View',
+        seats: all.slice(secondEnd).map((n, idx) => ({
+          num: n,
+          label: `B${idx + 1}`,
+          className: 'tier-balcony',
+        })),
+      },
+    ].filter((t) => t.seats.length > 0),
+  };
 }
 
 export function EventDetails({
@@ -38,6 +208,11 @@ export function EventDetails({
   const selectedSet = new Set(selectedSeats);
   const totalPreview = ((event.price || 0) * selectedSeats.length).toFixed(2);
 
+  const { stageLabel, tiers } = useMemo(
+    () => buildSeatTiers(event.category, event.capacity),
+    [event.category, event.capacity]
+  );
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 12 }}
@@ -59,8 +234,9 @@ export function EventDetails({
           />
           <div className="hero-overlay" />
           <div style={{ position: 'absolute', bottom: 24, left: 28, right: 28, zIndex: 2 }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="badge badge-violet">{event.category}</span>
+              {event.city && <span className="badge">{event.city}</span>}
               <span className="badge">{event.price > 0 ? `$${event.price} / seat` : 'Free Entry'}</span>
             </div>
             <h2 style={{ margin: '10px 0 6px', fontSize: 'clamp(26px, 4vw, 38px)' }}>{event.name}</h2>
@@ -103,12 +279,12 @@ export function EventDetails({
             </div>
           </div>
 
-          <div className="glass-card" style={{ marginTop: 22, background: 'rgba(7, 8, 18, 0.55)' }}>
+          <div className="glass-card" style={{ marginTop: 22, background: 'rgba(7, 8, 18, 0.35)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
               <div>
-                <h3 style={{ margin: '0 0 4px' }}>Select Your Seats</h3>
+                <h3 style={{ margin: '0 0 4px' }}>Select Your Seats ({event.category} Layout)</h3>
                 <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-                  Click any available seat below. Held and confirmed seats are locked by the database and cannot be selected by other users.
+                  Click any available seat in any tier. Held &amp; confirmed seats are locked at the database level.
                 </p>
               </div>
               {selectedSeats.length > 0 && (
@@ -129,42 +305,51 @@ export function EventDetails({
                 <span className="legend-dot" style={{ background: 'rgba(16,185,129,0.35)', borderColor: '#10b981' }} /> Confirmed (Sold)
               </span>
               <span className="legend-item">
-                <span className="legend-dot" style={{ background: 'var(--gradient)', borderColor: '#c4b5fd' }} /> Your Selection ({selectedSeats.length})
+                <span className="legend-dot" style={{ background: 'var(--gradient)', borderColor: '#c4b5fd' }} /> Selected ({selectedSeats.length})
               </span>
             </div>
 
-            <div className="seat-map">
-              {Array.from({ length: event.capacity }, (_, idx) => {
-                const seatNum = idx + 1;
-                const isConfirmed = confirmedSet.has(seatNum);
-                const isHeld = heldSet.has(seatNum);
-                const isSelected = selectedSet.has(seatNum);
+            <div className="stage-banner">{stageLabel}</div>
 
-                let cls = 'seat-btn';
-                if (isConfirmed) cls += ' confirmed';
-                else if (isHeld) cls += ' held';
-                else if (isSelected) cls += ' selected';
+            {tiers.map((tier) => (
+              <div key={tier.title} className="seat-tier">
+                <div className="seat-tier-header">
+                  <span>{tier.title}</span>
+                  <span>{tier.subtitle}</span>
+                </div>
+                <div className="seat-map" style={{ margin: 0 }}>
+                  {tier.seats.map(({ num, label, className }) => {
+                    const isConfirmed = confirmedSet.has(num);
+                    const isHeld = heldSet.has(num);
+                    const isSelected = selectedSet.has(num);
 
-                return (
-                  <button
-                    key={seatNum}
-                    type="button"
-                    className={cls}
-                    disabled={isConfirmed || isHeld}
-                    title={
-                      isConfirmed
-                        ? `Seat #${seatNum} — Confirmed & Locked`
-                        : isHeld
-                        ? `Seat #${seatNum} — Temporarily Held`
-                        : `Click to select Seat #${seatNum}`
-                    }
-                    onClick={() => onToggleSeat(seatNum)}
-                  >
-                    S{seatNum}
-                  </button>
-                );
-              })}
-            </div>
+                    let cls = `seat-btn ${className}`;
+                    if (isConfirmed) cls += ' confirmed';
+                    else if (isHeld) cls += ' held';
+                    else if (isSelected) cls += ' selected';
+
+                    return (
+                      <button
+                        key={num}
+                        type="button"
+                        className={cls}
+                        disabled={isConfirmed || isHeld}
+                        title={
+                          isConfirmed
+                            ? `${label} (Seat #${num}) — Confirmed & Locked`
+                            : isHeld
+                            ? `${label} (Seat #${num}) — Temporarily Held`
+                            : `Click to select ${label} (Seat #${num})`
+                        }
+                        onClick={() => onToggleSeat(num)}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
 
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', marginTop: 18 }}>
               <div className="capacity-box" style={{ padding: '8px 14px' }}>
@@ -212,12 +397,12 @@ export function EventDetails({
                 style={{ marginTop: 18, borderColor: 'rgba(245, 158, 11, 0.45)' }}
               >
                 <div>
-                  <strong>Active Hold Ready for QR Payment</strong>
+                  <strong>Active Hold Ready for Payment</strong>
                   <div className="muted" style={{ fontSize: 13 }}>
                     {activeHoldForEvent.seat_numbers?.length
                       ? `Seats #${activeHoldForEvent.seat_numbers.join(', #')}`
                       : `${activeHoldForEvent.seats} seat(s)`}{' '}
-                    &middot; Complete QR payment before timer hits 00:00
+                    &middot; Complete checkout before timer hits 00:00
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -231,7 +416,7 @@ export function EventDetails({
                     disabled={busy}
                     onClick={() => onOpenQrPay(activeHoldForEvent)}
                   >
-                    <QrCode size={15} /> Pay via QR &amp; Lock Seats
+                    <QrCode size={15} /> Pay &amp; Lock Seats
                   </button>
                 </div>
               </div>

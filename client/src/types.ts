@@ -17,6 +17,7 @@ export interface EventItem {
   name: string;
   description: string;
   category: string;
+  city?: string;
   venue: string;
   event_date: string;
   start_time: string;

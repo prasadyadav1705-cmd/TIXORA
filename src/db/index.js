@@ -49,6 +49,7 @@ class Database {
       ALTER TABLE events ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT '';
       ALTER TABLE events ADD COLUMN IF NOT EXISTS price DOUBLE PRECISION NOT NULL DEFAULT 0;
       ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_info TEXT NOT NULL DEFAULT '';
+      ALTER TABLE events ADD COLUMN IF NOT EXISTS city TEXT NOT NULL DEFAULT 'Hyderabad';
       ALTER TABLE holds ADD COLUMN IF NOT EXISTS seat_numbers TEXT NOT NULL DEFAULT '[]';
       ALTER TABLE bookings ADD COLUMN IF NOT EXISTS seat_numbers TEXT NOT NULL DEFAULT '[]';
       ALTER TABLE bookings ADD COLUMN IF NOT EXISTS amount DOUBLE PRECISION NOT NULL DEFAULT 0;
@@ -109,6 +110,9 @@ class Database {
     }
     if (!eventCols.some((c) => c.name === 'contact_info')) {
       this.sqlite.exec(`ALTER TABLE events ADD COLUMN contact_info TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!eventCols.some((c) => c.name === 'city')) {
+      this.sqlite.exec(`ALTER TABLE events ADD COLUMN city TEXT NOT NULL DEFAULT 'Hyderabad'`);
     }
 
     const holdCols = this.sqlite.prepare(`PRAGMA table_info(holds)`).all();
@@ -253,6 +257,7 @@ CREATE TABLE IF NOT EXISTS events (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   category TEXT NOT NULL DEFAULT 'Music',
+  city TEXT NOT NULL DEFAULT 'Hyderabad',
   venue TEXT NOT NULL DEFAULT '',
   event_date TEXT NOT NULL DEFAULT '',
   start_time TEXT NOT NULL DEFAULT '',

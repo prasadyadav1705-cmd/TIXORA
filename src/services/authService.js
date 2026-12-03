@@ -119,6 +119,58 @@ class AuthService {
     return { user, token };
   }
 
+  /**
+   * Signs in an existing user or registers a new USER via verified Google OAuth profile.
+   */
+  async loginOrCreateGoogleUser({ email, name }) {
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!normalizedEmail || !EMAIL_REGEX.test(normalizedEmail)) {
+      throw new AppError(400, 'INVALID_INPUT', 'A valid Google email is required');
+    }
+
+    const res = await this.db.query(
+      `SELECT id, email, name, role, status, created_at FROM users WHERE email = $1`,
+      [normalizedEmail]
+    );
+
+    if (res.rowCount > 0) {
+      const row = res.rows[0];
+      if ((row.status || 'ACTIVE') !== 'ACTIVE') {
+        throw new AppError(403, 'ACCOUNT_SUSPENDED', 'Your account has been suspended by an administrator');
+      }
+      const user = {
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        role: row.role || 'USER',
+        status: row.status || 'ACTIVE',
+        created_at: Number(row.created_at),
+      };
+      return { user, token: this.signToken(user) };
+    }
+
+    const id = crypto.randomUUID();
+    const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+    const now = Date.now();
+    const cleanName = (name && String(name).trim()) || normalizedEmail.split('@')[0];
+
+    await this.db.query(
+      `INSERT INTO users (id, email, name, password_hash, role, status, created_at)
+       VALUES ($1, $2, $3, $4, 'USER', 'ACTIVE', $5)`,
+      [id, normalizedEmail, cleanName, randomPasswordHash, now]
+    );
+
+    const user = {
+      id,
+      email: normalizedEmail,
+      name: cleanName,
+      role: 'USER',
+      status: 'ACTIVE',
+      created_at: now,
+    };
+    return { user, token: this.signToken(user) };
+  }
+
   async getUserById(userId) {
     const res = await this.db.query(
       `SELECT id, email, name, role, status, created_at FROM users WHERE id = $1`,

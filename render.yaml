@@ -12,6 +12,10 @@ services:
         generateValue: true
       - key: DEFAULT_HOLD_TTL_SECONDS
         value: "120"
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
       - key: DATABASE_URL
         fromDatabase:
           name: tixora-db

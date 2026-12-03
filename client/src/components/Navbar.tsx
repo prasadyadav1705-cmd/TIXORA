@@ -10,6 +10,9 @@ import {
   Users,
   Calendar,
   LogOut,
+  Sun,
+  Moon,
+  Zap,
 } from 'lucide-react';
 import { User } from '../types';
 
@@ -34,11 +37,23 @@ interface NavbarProps {
   user: User | null;
   route: PageRoute;
   activeHoldCount: number;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
+  onOpenTester: () => void;
   onNavigate: (route: PageRoute) => void;
   onLogout: () => void;
 }
 
-export function Navbar({ user, route, activeHoldCount, onNavigate, onLogout }: NavbarProps) {
+export function Navbar({
+  user,
+  route,
+  activeHoldCount,
+  theme,
+  onToggleTheme,
+  onOpenTester,
+  onNavigate,
+  onLogout,
+}: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const go = (r: PageRoute) => {
@@ -148,6 +163,23 @@ export function Navbar({ user, route, activeHoldCount, onNavigate, onLogout }: N
         </nav>
 
         <div className="nav-actions nav-actions-desktop">
+          <button
+            type="button"
+            className="btn btn-glass btn-sm"
+            onClick={onOpenTester}
+            title="Live G1-G5 Concurrency & Gate Tester"
+          >
+            <Zap size={14} color="#10b981" /> Tester
+          </button>
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to bright mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
+          >
+            {theme === 'dark' ? <Sun size={17} color="#fbbf24" /> : <Moon size={17} color="#6366f1" />}
+          </button>
           {user ? (
             <>
               <span className="badge badge-violet">{user.role}</span>
@@ -158,10 +190,10 @@ export function Navbar({ user, route, activeHoldCount, onNavigate, onLogout }: N
           ) : (
             <>
               <button className="btn btn-glass btn-sm" onClick={() => go('login')} type="button">
-                Login
+                Sign In
               </button>
               <button className="btn btn-gradient btn-sm" onClick={() => go('signup')} type="button">
-                Sign Up
+                Get Started
               </button>
             </>
           )}
@@ -179,6 +211,13 @@ export function Navbar({ user, route, activeHoldCount, onNavigate, onLogout }: N
 
       {mobileOpen && (
         <div className="mobile-drawer">
+          <button className="nav-link" onClick={() => { setMobileOpen(false); onOpenTester(); }} type="button">
+            <Zap size={15} color="#10b981" /> Live G1–G5 Tester
+          </button>
+          <button className="nav-link" onClick={onToggleTheme} type="button">
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            {theme === 'dark' ? 'Switch to Bright Mode' : 'Switch to Dark Mode'}
+          </button>
           {renderRoleLinks(true)}
           {user ? (
             <button className="btn btn-danger btn-sm" onClick={onLogout} type="button">Log out</button>

@@ -20,6 +20,7 @@ export interface EventPayload {
   name: string;
   capacity: number;
   category: string;
+  city: string;
   venue: string;
   event_date: string;
   start_time: string;
@@ -55,7 +56,7 @@ interface OrganiserDashboardProps {
   onLogout: () => void;
 }
 
-const CATEGORIES = ['Music', 'Concert', 'Sports', 'Technology', 'Workshops', 'Conferences', 'Bus'];
+const CATEGORIES = ['Movies', 'Music', 'Concert', 'Sports', 'Technology', 'Workshops', 'Conferences', 'Bus'];
 
 export function OrganiserDashboard({
   section = 'overview',
@@ -78,6 +79,7 @@ export function OrganiserDashboard({
   const [name, setName] = useState('');
   const [capacity, setCapacity] = useState('50');
   const [category, setCategory] = useState('Music');
+  const [city, setCity] = useState('Hyderabad');
   const [venue, setVenue] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [startTime, setStartTime] = useState('');
@@ -137,6 +139,7 @@ export function OrganiserDashboard({
         name,
         capacity: parseInt(capacity, 10),
         category,
+        city,
         venue,
         event_date: eventDate,
         start_time: startTime,
@@ -308,6 +311,16 @@ export function OrganiserDashboard({
                   </select>
                 </div>
                 <div className="field">
+                  <label htmlFor="org-ev-city">City *</label>
+                  <select id="org-ev-city" value={city} onChange={(e) => setCity(e.target.value)}>
+                    <option value="Hyderabad">Hyderabad</option>
+                    <option value="Bengaluru">Bengaluru</option>
+                    <option value="Chennai">Chennai</option>
+                    <option value="Mumbai">Mumbai</option>
+                    <option value="Delhi">Delhi</option>
+                  </select>
+                </div>
+                <div className="field">
                   <label htmlFor="org-ev-venue">Venue *</label>
                   <input
                     id="org-ev-venue"
@@ -318,6 +331,9 @@ export function OrganiserDashboard({
                     placeholder="Grand Arena"
                   />
                 </div>
+              </div>
+
+              <div className="grid-2">
                 <div className="field">
                   <label htmlFor="org-ev-price">Ticket Price ($)</label>
                   <input
@@ -329,13 +345,12 @@ export function OrganiserDashboard({
                     onChange={(e) => setPrice(e.target.value)}
                   />
                 </div>
-              </div>
-
-              <div className="grid-3">
                 <div className="field">
                   <label htmlFor="org-ev-date">Event Date</label>
                   <input id="org-ev-date" type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} />
                 </div>
+              </div>
+              <div className="grid-2">
                 <div className="field">
                   <label htmlFor="org-ev-time">Start Time</label>
                   <input id="org-ev-time" type="time" value={startTime} onChange={(e) => setStartTime(e.target.value)} />

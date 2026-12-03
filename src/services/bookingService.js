@@ -26,6 +26,7 @@ function formatEvent(row, seatLocks = null) {
     name: row.name,
     description: row.description,
     category: row.category,
+    city: row.city || 'Hyderabad',
     venue: row.venue,
     event_date: row.event_date,
     start_time: row.start_time || '',
@@ -157,6 +158,7 @@ class BookingService {
     name,
     description = '',
     category = 'Music',
+    city = 'Hyderabad',
     venue = '',
     eventDate = '',
     startTime = '',
@@ -181,14 +183,15 @@ class BookingService {
     const id = crypto.randomUUID();
     const now = Date.now();
     await this.db.query(
-      `INSERT INTO events (id, organizer_id, name, description, category, venue, event_date, start_time, end_time, image_url, price, contact_info, capacity, active_holds, confirmed_bookings, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 0, 0, $14)`,
+      `INSERT INTO events (id, organizer_id, name, description, category, city, venue, event_date, start_time, end_time, image_url, price, contact_info, capacity, active_holds, confirmed_bookings, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 0, 0, $15)`,
       [
         id,
         organizerId,
         name.trim(),
         String(description || '').trim(),
         String(category || 'Music').trim(),
+        String(city || 'Hyderabad').trim(),
         String(venue || '').trim(),
         String(eventDate || '').trim(),
         String(startTime || '').trim(),
@@ -316,7 +319,7 @@ class BookingService {
     });
   }
 
-  async listEvents({ category, search, now = Date.now() } = {}) {
+  async listEvents({ category, city, search, now = Date.now() } = {}) {
     await this.sweepAllExpiredHolds(now);
     const conditions = [];
     const params = [];
@@ -325,12 +328,17 @@ class BookingService {
       params.push(String(category).trim().toLowerCase());
       conditions.push(`LOWER(e.category) = $${params.length}`);
     }
+    if (city && String(city).trim() && String(city).trim().toLowerCase() !== 'all cities') {
+      params.push(`%${String(city).trim().toLowerCase()}%`);
+      const cp = `$${params.length}`;
+      conditions.push(`(LOWER(e.city) LIKE ${cp} OR LOWER(e.venue) LIKE ${cp})`);
+    }
     if (search && String(search).trim()) {
       const term = `%${String(search).trim().toLowerCase()}%`;
       params.push(term);
       const p = `$${params.length}`;
       conditions.push(
-        `(LOWER(e.name) LIKE ${p} OR LOWER(e.venue) LIKE ${p} OR LOWER(e.description) LIKE ${p} OR LOWER(e.category) LIKE ${p})`
+        `(LOWER(e.name) LIKE ${p} OR LOWER(e.venue) LIKE ${p} OR LOWER(e.city) LIKE ${p} OR LOWER(e.description) LIKE ${p} OR LOWER(e.category) LIKE ${p})`
       );
     }
 

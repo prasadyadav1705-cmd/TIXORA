@@ -1,5 +1,15 @@
+export const EVENT_CITIES = [
+  'All Cities',
+  'Hyderabad',
+  'Bengaluru',
+  'Chennai',
+  'Mumbai',
+  'Delhi',
+];
+
 export const EVENT_CATEGORIES = [
   'All',
+  'Movies',
   'Music',
   'Concert',
   'Sports',
@@ -10,6 +20,7 @@ export const EVENT_CATEGORIES = [
 ];
 
 const CATEGORY_IMAGES: Record<string, string> = {
+  movies: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=80',
   music: 'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?auto=format&fit=crop&w=1200&q=80',
   concert: 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=1200&q=80',
   sports: 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?auto=format&fit=crop&w=1200&q=80',

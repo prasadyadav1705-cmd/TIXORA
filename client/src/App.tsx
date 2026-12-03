@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, Sparkles, Compass, ArrowRight, RefreshCw, ShieldCheck, Clock, Repeat, Star, Music, Trophy, Cpu, Wrench, Mic, Bus } from 'lucide-react';
+import { Search, Sparkles, Compass, ArrowRight, RefreshCw, ShieldCheck, Clock, Repeat, Star, Music, Trophy, Cpu, Wrench, Mic, Bus, Film } from 'lucide-react';
 import { apiFetch, ApiError } from './api';
 import { BookingItem, EventItem, HoldItem, User, UserRole, UserStatus } from './types';
 import { Navbar, PageRoute } from './components/Navbar';
@@ -13,13 +13,17 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { AuthView } from './components/AuthView';
 import { AboutSection } from './components/AboutSection';
 import { QrPaymentModal } from './components/QrPaymentModal';
-import { EVENT_CATEGORIES, HERO_BG_IMAGE } from './utils/eventMedia';
+import { TesterDrawer } from './components/TesterDrawer';
+import { EVENT_CATEGORIES, EVENT_CITIES, HERO_BG_IMAGE } from './utils/eventMedia';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function App() {
   const [token, setToken] = useState<string>(
     () => localStorage.getItem('tixora_token') || localStorage.getItem('seatlock_token') || ''
+  );
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    localStorage.getItem('tixora_theme') === 'light' ? 'light' : 'dark'
   );
   const [user, setUser] = useState<User | null>(null);
   const [route, setRoute] = useState<PageRoute>('home');
@@ -30,7 +34,9 @@ export default function App() {
   const [eventsLoading, setEventsLoading] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [cityFilter, setCityFilter] = useState('All Cities');
   const [searchQuery, setSearchQuery] = useState('');
+  const [testerOpen, setTesterOpen] = useState(false);
 
   const [holds, setHolds] = useState<HoldItem[]>([]);
   const [bookings, setBookings] = useState<BookingItem[]>([]);
@@ -40,6 +46,9 @@ export default function App() {
   const [selectedSeatsMap, setSelectedSeatsMap] = useState<Record<string, number[]>>({});
   const [detailedEvent, setDetailedEvent] = useState<EventItem | null>(null);
   const [qrHold, setQrHold] = useState<HoldItem | null>(null);
+  const [googleDemoOpen, setGoogleDemoOpen] = useState(false);
+  const [googleDemoEmail, setGoogleDemoEmail] = useState('google.user@gmail.com');
+  const [googleDemoName, setGoogleDemoName] = useState('Google User');
   const [ttlInputs, setTtlInputs] = useState<Record<string, number>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reconcileResult, setReconcileResult] = useState<Record<string, string>>({});
@@ -54,6 +63,11 @@ export default function App() {
   const showToast = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
     setToast({ message, type });
   }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('tixora_theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     if (!toast) return;
@@ -81,12 +95,13 @@ export default function App() {
   }, []);
 
   const loadEvents = useCallback(
-    async (showLoader = false, cat = categoryFilter, q = searchQuery) => {
+    async (showLoader = false, cat = categoryFilter, city = cityFilter, q = searchQuery) => {
       if (!token) return;
       if (showLoader) setEventsLoading(true);
       try {
         const params = new URLSearchParams();
         if (cat && cat !== 'All') params.set('category', cat);
+        if (city && city !== 'All Cities') params.set('city', city);
         if (q.trim()) params.set('q', q.trim());
         const qs = params.toString() ? `?${params.toString()}` : '';
         const data = await apiFetch<{ events: EventItem[] }>(`/api/events${qs}`, {}, token);
@@ -101,7 +116,7 @@ export default function App() {
         if (showLoader) setEventsLoading(false);
       }
     },
-    [token, categoryFilter, searchQuery, handleLogout, showToast]
+    [token, categoryFilter, cityFilter, searchQuery, handleLogout, showToast]
   );
 
   const loadMyBookings = useCallback(
@@ -140,6 +155,29 @@ export default function App() {
     }
   }, [token, user?.role, showToast]);
 
+  // Handle Google OAuth redirect (#google_token=... or ?auth_error=...)
+  useEffect(() => {
+    const hash = window.location.hash || '';
+    if (hash.startsWith('#google_token=')) {
+      const gToken = decodeURIComponent(hash.slice('#google_token='.length));
+      if (gToken) {
+        localStorage.setItem('tixora_token', gToken);
+        setToken(gToken);
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setRoute('explore');
+        showToast('Signed in with Google!', 'success');
+      }
+    }
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get('auth_error');
+    if (errParam) {
+      setAuthError(errParam);
+      setRoute('login');
+      showToast(errParam, 'error');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, [showToast]);
+
   // Boot session check
   useEffect(() => {
     let active = true;
@@ -160,22 +198,22 @@ export default function App() {
     };
   }, [token]);
 
-  // Load real DB events & bookings when signed in + when category/search changes
+  // Load real DB events & bookings when signed in + when category/city/search changes
   useEffect(() => {
     if (!user) return;
-    loadEvents(true, categoryFilter, searchQuery);
-  }, [user, categoryFilter, searchQuery, loadEvents]);
+    loadEvents(true, categoryFilter, cityFilter, searchQuery);
+  }, [user, categoryFilter, cityFilter, searchQuery, loadEvents]);
 
   useEffect(() => {
     if (!user) return;
     loadMyBookings(true);
     if (user.role === 'ADMIN') loadAdminData();
     const poll = setInterval(() => {
-      loadEvents(false, categoryFilter, searchQuery);
+      loadEvents(false, categoryFilter, cityFilter, searchQuery);
       loadMyBookings(true);
     }, 5000);
     return () => clearInterval(poll);
-  }, [user, categoryFilter, searchQuery, loadEvents, loadMyBookings, loadAdminData]);
+  }, [user, categoryFilter, cityFilter, searchQuery, loadEvents, loadMyBookings, loadAdminData]);
 
   // 1s countdown ticker
   useEffect(() => {
@@ -237,6 +275,52 @@ export default function App() {
     }
     setRoute(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleGoogleLogin() {
+    setAuthError('');
+    try {
+      const status = await apiFetch<{ configured: boolean; demoEnabled?: boolean }>('/api/auth/google/status');
+      if (status.configured) {
+        window.location.href = '/api/auth/google';
+        return;
+      }
+      if (status.demoEnabled) {
+        setGoogleDemoOpen(true);
+        return;
+      }
+      const msg = 'Google Sign-In requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in environment variables.';
+      setAuthError(msg);
+      showToast(msg, 'error');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start Google Sign-In';
+      setAuthError(msg);
+      showToast(msg, 'error');
+    }
+  }
+
+  async function submitGoogleDemo(e: FormEvent) {
+    e.preventDefault();
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const data = await apiFetch<{ user: User; token: string }>('/api/auth/google/demo', {
+        method: 'POST',
+        body: JSON.stringify({ email: googleDemoEmail, name: googleDemoName }),
+      });
+      localStorage.setItem('tixora_token', data.token);
+      setToken(data.token);
+      setUser(data.user);
+      setGoogleDemoOpen(false);
+      setRoute('explore');
+      showToast(`Signed in with Google as ${data.user.name}!`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed';
+      setAuthError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setAuthLoading(false);
+    }
   }
 
   async function handleLogin(emailRaw: string, password: string, remember: boolean) {
@@ -500,6 +584,9 @@ export default function App() {
         user={user}
         route={route}
         activeHoldCount={activeHolds.length}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenTester={() => setTesterOpen(true)}
         onNavigate={navigateTo}
         onLogout={handleLogout}
       />
@@ -533,7 +620,7 @@ export default function App() {
                     <input
                       type="search"
                       className="hero-search-input"
-                      placeholder="Search concerts, sports, tech summits, workshops..."
+                      placeholder="Search events, artists, or venues (Hyderabad, Bengaluru, Chennai)..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                     />
@@ -542,8 +629,24 @@ export default function App() {
                       className="btn btn-gradient"
                       onClick={() => navigateTo('explore')}
                     >
-                      <Search size={16} /> Explore Events
+                      <Search size={16} /> Find Seats
                     </button>
+                  </div>
+
+                  <div className="chip-row" style={{ marginBottom: 20 }}>
+                    {EVENT_CITIES.map((city) => (
+                      <button
+                        key={city}
+                        type="button"
+                        className={`chip ${cityFilter === city ? 'active' : ''}`}
+                        onClick={() => {
+                          setCityFilter(city);
+                          if (user) setRoute('explore');
+                        }}
+                      >
+                        {city}
+                      </button>
+                    ))}
                   </div>
 
                   <div className="hero-cta-row">
@@ -575,6 +678,7 @@ export default function App() {
                 </div>
                 <div className="grid-3">
                   {[
+                    { name: 'Movies', icon: Film },
                     { name: 'Music', icon: Music },
                     { name: 'Concert', icon: Sparkles },
                     { name: 'Sports', icon: Trophy },
@@ -781,7 +885,28 @@ export default function App() {
                 </button>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 24 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 24 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+                  <div className="chip-row">
+                    {EVENT_CITIES.map((city) => (
+                      <button
+                        key={city}
+                        type="button"
+                        className={`chip ${cityFilter === city ? 'active' : ''}`}
+                        onClick={() => setCityFilter(city)}
+                      >
+                        {city}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="search"
+                    placeholder="Search events, cities, or venues..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{ minWidth: 240 }}
+                  />
+                </div>
                 <div className="chip-row">
                   {EVENT_CATEGORIES.map((cat) => (
                     <button
@@ -794,13 +919,6 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <input
-                  type="search"
-                  placeholder="Search events or venues..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ minWidth: 240 }}
-                />
               </div>
 
               {eventsLoading ? (
@@ -948,6 +1066,7 @@ export default function App() {
                 setRoute(m);
               }}
               onLogin={handleLogin}
+              onGoogleLogin={handleGoogleLogin}
               onSignup={handleSignup}
             />
           )}
@@ -974,6 +1093,57 @@ export default function App() {
           onClose={() => setQrHold(null)}
         />
       )}
+
+      {googleDemoOpen && (
+        <div className="qr-backdrop" role="dialog" aria-modal="true" aria-label="Sign in with Google">
+          <div className="qr-modal" style={{ maxWidth: 420 }}>
+            <h3 style={{ margin: '0 0 6px' }}>Continue with Google</h3>
+            <p className="muted" style={{ fontSize: 12.5, margin: '0 0 16px' }}>
+              Local Google Sign-In mode (set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in <code>.env</code> for live Google OAuth).
+            </p>
+            <form className="form" onSubmit={submitGoogleDemo}>
+              <div className="field">
+                <label htmlFor="g-demo-email">Google Email</label>
+                <input
+                  id="g-demo-email"
+                  type="email"
+                  required
+                  value={googleDemoEmail}
+                  onChange={(e) => setGoogleDemoEmail(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="g-demo-name">Full Name</label>
+                <input
+                  id="g-demo-name"
+                  type="text"
+                  required
+                  value={googleDemoName}
+                  onChange={(e) => setGoogleDemoName(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="submit" className="btn btn-gradient" style={{ flex: 1 }} disabled={authLoading}>
+                  {authLoading ? 'Signing in...' : 'Continue'}
+                </button>
+                <button type="button" className="btn btn-glass" onClick={() => setGoogleDemoOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <TesterDrawer
+        open={testerOpen}
+        token={token}
+        onClose={() => setTesterOpen(false)}
+        onRequireLogin={() => {
+          showToast('Please sign in to run the live concurrency race test.', 'info');
+          setRoute('login');
+        }}
+      />
 
       {toast && <div className={`toast ${toast.type}`}>{toast.message}</div>}
     </>
