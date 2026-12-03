@@ -89,7 +89,7 @@ h1, h2, h3, h4, .font-display {
   z-index: 40;
   background: var(--navbar-bg);
   backdrop-filter: blur(18px);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid rgba(16, 185, 129, 0.25);
   transition: background 0.35s ease, border-color 0.35s ease;
 }
 
@@ -117,10 +117,10 @@ h1, h2, h3, h4, .font-display {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: var(--gradient);
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
   display: grid;
   place-items: center;
-  box-shadow: 0 0 24px rgba(124, 58, 237, 0.5);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.5);
 }
 
 .brand-title {
@@ -128,7 +128,7 @@ h1, h2, h3, h4, .font-display {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  background: linear-gradient(90deg, var(--violet) 0%, var(--blue) 100%);
+  background: linear-gradient(90deg, #34d399 0%, #10b981 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -162,13 +162,13 @@ h1, h2, h3, h4, .font-display {
 
 .nav-link:hover {
   color: var(--text);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(16, 185, 129, 0.1);
 }
 
 .nav-link.active {
   color: #fff;
-  background: rgba(139, 92, 246, 0.16);
-  border-color: rgba(139, 92, 246, 0.4);
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.5);
 }
 
 .nav-actions {
@@ -852,7 +852,12 @@ html[data-theme="light"] .mobile-drawer {
   background: rgba(255, 255, 255, 0.96);
 }
 
-html[data-theme="light"] .nav-link.active,
+html[data-theme="light"] .nav-link.active {
+  color: #065f46;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
 html[data-theme="light"] .dash-side-btn.active {
   color: #4c1d95;
   background: rgba(124, 58, 237, 0.14);
