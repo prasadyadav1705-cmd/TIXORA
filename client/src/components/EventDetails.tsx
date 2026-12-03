@@ -267,7 +267,7 @@ export function EventDetails({
                 )}
 
                 <button type="button" className="btn btn-glass btn-sm" onClick={pickBestSeat}>
-                  <Sparkles size={14} color="#fb567e" /> Best Seats
+                  <Sparkles size={14} color="#34d399" /> Best Seats
                 </button>
 
                 {selectedSeats.length > 0 && (
@@ -311,7 +311,7 @@ export function EventDetails({
                   style={{
                     padding: '28px 18px',
                     borderRadius: 14,
-                    background: 'radial-gradient(circle at 50% 25%, rgba(251, 86, 126, 0.16), rgba(7, 8, 18, 0.9) 70%)',
+                    background: 'radial-gradient(circle at 50% 25%, rgba(16, 185, 129, 0.16), rgba(7, 8, 18, 0.9) 70%)',
                     border: '1px solid var(--border-subtle)',
                     textAlign: 'center',
                     transform: `scale(${zoom / 100})`,
@@ -325,9 +325,9 @@ export function EventDetails({
                       height: 84,
                       margin: '0 auto 22px',
                       borderRadius: 12,
-                      border: '2px solid rgba(251, 86, 126, 0.65)',
-                      background: 'linear-gradient(180deg, rgba(251, 86, 126, 0.28), rgba(15, 23, 42, 0.85))',
-                      boxShadow: '0 14px 36px rgba(244, 63, 94, 0.35)',
+                      border: '2px solid rgba(16, 185, 129, 0.65)',
+                      background: 'linear-gradient(180deg, rgba(16, 185, 129, 0.28), rgba(15, 23, 42, 0.85))',
+                      boxShadow: '0 14px 36px rgba(16, 185, 129, 0.35)',
                       display: 'grid',
                       placeItems: 'center',
                       transform: `perspective(420px) rotateX(12deg) translateX(${lastSelected ? (7 - lastSelected.col) * 4 : 0}px)`,
@@ -417,10 +417,10 @@ export function EventDetails({
             <div className="seat-legend-card">
               <div className="seat-legend">
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: '#10b981', borderColor: '#34d399' }} /> Open
+                  <span className="legend-dot" style={{ background: 'rgba(16,185,129,0.15)', borderColor: '#10b981' }} /> Open
                 </span>
                 <span className="legend-item">
-                  <span className="legend-dot" style={{ background: '#fb567e', borderColor: '#fda4af' }} /> Selected ({selectedSeats.length})
+                  <span className="legend-dot" style={{ background: '#10b981', borderColor: '#6ee7b7' }} /> Selected ({selectedSeats.length})
                 </span>
                 <span className="legend-item">
                   <span className="legend-dot" style={{ background: '#f59e0b', borderColor: '#fbbf24' }} /> Locked (Hold)

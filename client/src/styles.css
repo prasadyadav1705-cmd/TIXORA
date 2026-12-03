@@ -1387,9 +1387,9 @@ html[data-theme="light"] .toast.success {
 }
 
 .seat-view-pill.active {
-  background: linear-gradient(135deg, #fb567e 0%, #f43f5e 100%);
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
   color: #fff;
-  box-shadow: 0 4px 14px rgba(244, 63, 94, 0.4);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);
 }
 
 .zoom-pill {
@@ -1480,10 +1480,10 @@ html[data-theme="light"] .seat-node {
 }
 
 .seat-node.selected {
-  background: linear-gradient(135deg, #fb567e 0%, #f43f5e 100%);
-  border-color: #fda4af;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  border-color: #6ee7b7;
   color: #ffffff;
-  box-shadow: 0 0 14px rgba(244, 63, 94, 0.65);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.75);
 }
 
 .seat-node.held {
@@ -1539,8 +1539,8 @@ html[data-theme="light"] .seat-node {
 .stage-glow-line {
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #fb567e, #f43f5e, transparent);
-  box-shadow: 0 0 22px rgba(244, 63, 94, 0.85);
+  background: linear-gradient(90deg, transparent, #34d399, #10b981, transparent);
+  box-shadow: 0 0 22px rgba(16, 185, 129, 0.85);
   margin-bottom: 10px;
 }
 
