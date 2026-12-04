@@ -351,7 +351,7 @@ export function EventDetails({
               ) : (
                 <div
                   className={`hall-rows ${viewMode === '3d' ? 'hall-3d-bowl' : ''}`}
-                  style={{ transform: `${viewMode === '3d' ? 'rotateX(22deg) ' : ''}scale(${zoom / 100})` }}
+                  style={{ transform: `${viewMode === '3d' ? 'rotateX(16deg) ' : ''}scale(${zoom / 100})` }}
                 >
                 {rows.map((row, idx) => {
                   const showTierHeader = idx === 0 || row.tierName !== rows[idx - 1].tierName;

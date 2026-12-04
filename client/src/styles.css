@@ -1480,8 +1480,8 @@ html[data-theme="light"] .seat-node {
 }
 
 .seat-node:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 0 12px rgba(16, 185, 129, 0.45);
+  border-color: #34d399;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.55);
 }
 
 .seat-node.selected {
@@ -1572,8 +1572,7 @@ html[data-theme="light"] .seat-node {
 }
 
 .hall-3d-bowl {
-  transform: rotateX(24deg);
-  transform-style: preserve-3d;
+  transform: rotateX(16deg);
 }
 
 .sightline-card {
