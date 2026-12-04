@@ -36,43 +36,48 @@ interface SeatRowGroup {
 
 function buildRows(category: string, capacity: number): {
   rows: SeatRowGroup[];
-  splitAfterRowIndex: number;
-  tierDividerLabel: string;
   stageLabel: string;
 } {
   const cat = String(category || '').toLowerCase();
   const isBus = cat === 'bus';
-  const perRow = isBus ? 4 : Math.min(14, Math.max(8, Math.ceil(capacity / 6)));
+  const displayCapacity = Math.max(capacity, isBus ? 36 : 98);
+  const perRow = isBus ? 4 : 14;
   const splitCol = Math.ceil(perRow / 2);
+  const totalRows = Math.ceil(displayCapacity / perRow);
   const rowLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
   const rows: SeatRowGroup[] = [];
   let seatNum = 1;
   let rIdx = 0;
 
-  while (seatNum <= capacity) {
+  while (seatNum <= displayCapacity) {
     const rowLabel = isBus ? `R${rIdx + 1}` : rowLetters[rIdx] || `R${rIdx + 1}`;
-    const isUpper = rIdx < Math.max(1, Math.floor(Math.ceil(capacity / perRow) * 0.35));
     const tierName = isBus
-      ? rIdx === 0
+      ? rIdx < 2
         ? 'Ladies Reserved'
-        : rIdx >= Math.ceil(capacity / perRow) - 2
+        : rIdx >= totalRows - 2
         ? 'Sleeper Berths'
         : 'Gents / General'
-      : isUpper
-      ? cat === 'movies'
-        ? 'VIP / Balcony'
-        : 'Balcony / VIP'
-      : 'Prime Tiered Seating';
+      : cat === 'sports'
+      ? rIdx < 3
+        ? 'VIP Box / Balcony'
+        : rIdx < 6
+        ? 'First Class Bowl'
+        : 'Second Class Stands'
+      : rIdx < 3
+      ? 'Balcony / VIP'
+      : rIdx < 6
+      ? 'First Class'
+      : 'Second Class';
 
     const left: SeatCell[] = [];
     const right: SeatCell[] = [];
 
-    for (let c = 1; c <= perRow && seatNum <= capacity; c++) {
+    for (let c = 1; c <= perRow && seatNum <= displayCapacity; c++) {
       let extraClass = '';
       if (isBus) {
-        if (rIdx === 0) extraClass = 'bus-ladies';
-        else if (rIdx >= Math.ceil(capacity / perRow) - 2) extraClass = 'bus-sleeper';
+        if (rIdx < 2) extraClass = 'bus-ladies';
+        else if (rIdx >= totalRows - 2) extraClass = 'bus-sleeper';
       }
       const cell: SeatCell = {
         num: seatNum,
@@ -90,15 +95,6 @@ function buildRows(category: string, capacity: number): {
     rIdx++;
   }
 
-  const splitAfterRowIndex = Math.max(0, Math.floor(rows.length * 0.35) - 1);
-  const tierDividerLabel = isBus
-    ? 'SLEEPER & GENERAL DECK'
-    : cat === 'movies'
-    ? 'PRIME TIERED SEATING (FIRST & SECOND CLASS)'
-    : cat === 'sports'
-    ? 'LOWER BOWL & PAVILION SEATING'
-    : 'PRIME TIERED SEATING';
-
   const stageLabel = isBus
     ? 'BUS DRIVER CABIN (FRONT)'
     : cat === 'movies'
@@ -107,7 +103,7 @@ function buildRows(category: string, capacity: number): {
     ? 'STADIUM PITCH / ARENA'
     : 'STAGE / SCREEN FRONT';
 
-  return { rows, splitAfterRowIndex, tierDividerLabel, stageLabel };
+  return { rows, stageLabel };
 }
 
 export function EventDetails({
@@ -134,7 +130,7 @@ export function EventDetails({
   const selectedSet = new Set(selectedSeats);
   const totalPreview = ((event.price || 0) * selectedSeats.length).toFixed(2);
 
-  const { rows, splitAfterRowIndex, tierDividerLabel, stageLabel } = useMemo(
+  const { rows, stageLabel } = useMemo(
     () => buildRows(event.category, event.capacity),
     [event.category, event.capacity]
   );
@@ -149,18 +145,26 @@ export function EventDetails({
     return map;
   }, [rows]);
 
-  // Pick Best Available Center Seat in Prime Tiered Seating
+  // Pick Best Available Center Seat (prefer First Class, fallback to any open seat)
   function pickBestSeat() {
-    const candidates: SeatCell[] = [];
-    rows.slice(splitAfterRowIndex + 1).forEach((r) => {
-      candidates.push(...r.left, ...r.right);
+    const preferred: SeatCell[] = [];
+    const allCells: SeatCell[] = [];
+    rows.forEach((r) => {
+      allCells.push(...r.left, ...r.right);
+      if (r.tierName.includes('First Class') || r.tierName.includes('Gents')) {
+        preferred.push(...r.left, ...r.right);
+      }
     });
-    if (candidates.length === 0) {
-      rows.forEach((r) => candidates.push(...r.left, ...r.right));
-    }
-    const open = candidates.filter((c) => !heldSet.has(c.num) && !confirmedSet.has(c.num));
+    const openPreferred = preferred.filter(
+      (c) => c.num <= event.capacity && !heldSet.has(c.num) && !confirmedSet.has(c.num)
+    );
+    const open =
+      openPreferred.length > 0
+        ? openPreferred
+        : allCells.filter(
+            (c) => c.num <= event.capacity && !heldSet.has(c.num) && !confirmedSet.has(c.num)
+          );
     if (open.length === 0) return;
-    // Prefer center column (~7)
     open.sort((a, b) => Math.abs(a.col - 7) - Math.abs(b.col - 7));
     const best = open[0];
     if (!selectedSet.has(best.num)) {
@@ -349,14 +353,20 @@ export function EventDetails({
                   className={`hall-rows ${viewMode === '3d' ? 'hall-3d-bowl' : ''}`}
                   style={{ transform: `${viewMode === '3d' ? 'rotateX(22deg) ' : ''}scale(${zoom / 100})` }}
                 >
-                {rows.map((row, idx) => (
+                {rows.map((row, idx) => {
+                  const showTierHeader = idx === 0 || row.tierName !== rows[idx - 1].tierName;
+                  return (
                   <div key={row.rowLabel} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%' }}>
+                    {showTierHeader && (
+                      <div className="tier-divider">{row.tierName}</div>
+                    )}
                     <div className="seat-row">
                       <span className="seat-row-label">{row.rowLabel}</span>
                       {row.left.map((cell) => {
-                        const isConfirmed = confirmedSet.has(cell.num);
-                        const isHeld = heldSet.has(cell.num);
-                        const isSelected = selectedSet.has(cell.num);
+                        const isOutOfCap = cell.num > event.capacity;
+                        const isConfirmed = isOutOfCap || confirmedSet.has(cell.num);
+                        const isHeld = !isOutOfCap && heldSet.has(cell.num);
+                        const isSelected = !isOutOfCap && selectedSet.has(cell.num);
                         let cls = `seat-node ${cell.extraClass}`;
                         if (isConfirmed) cls += ' confirmed';
                         else if (isHeld) cls += ' held';
@@ -367,7 +377,11 @@ export function EventDetails({
                             type="button"
                             className={cls}
                             disabled={isConfirmed || isHeld}
-                            title={`${row.rowLabel}${cell.col} (${cell.tierName}) — Seat #${cell.num}`}
+                            title={
+                              isOutOfCap
+                                ? `${row.rowLabel}${cell.col} (${cell.tierName}) — Reserved`
+                                : `${row.rowLabel}${cell.col} (${cell.tierName}) — Seat #${cell.num}`
+                            }
                             onClick={() => onToggleSeat(cell.num)}
                           >
                             {cell.col}
@@ -376,9 +390,10 @@ export function EventDetails({
                       })}
                       <span className="seat-aisle" />
                       {row.right.map((cell) => {
-                        const isConfirmed = confirmedSet.has(cell.num);
-                        const isHeld = heldSet.has(cell.num);
-                        const isSelected = selectedSet.has(cell.num);
+                        const isOutOfCap = cell.num > event.capacity;
+                        const isConfirmed = isOutOfCap || confirmedSet.has(cell.num);
+                        const isHeld = !isOutOfCap && heldSet.has(cell.num);
+                        const isSelected = !isOutOfCap && selectedSet.has(cell.num);
                         let cls = `seat-node ${cell.extraClass}`;
                         if (isConfirmed) cls += ' confirmed';
                         else if (isHeld) cls += ' held';
@@ -389,7 +404,11 @@ export function EventDetails({
                             type="button"
                             className={cls}
                             disabled={isConfirmed || isHeld}
-                            title={`${row.rowLabel}${cell.col} (${cell.tierName}) — Seat #${cell.num}`}
+                            title={
+                              isOutOfCap
+                                ? `${row.rowLabel}${cell.col} (${cell.tierName}) — Reserved`
+                                : `${row.rowLabel}${cell.col} (${cell.tierName}) — Seat #${cell.num}`
+                            }
                             onClick={() => onToggleSeat(cell.num)}
                           >
                             {cell.col}
@@ -397,12 +416,9 @@ export function EventDetails({
                         );
                       })}
                     </div>
-
-                    {idx === splitAfterRowIndex && rows.length > 2 && (
-                      <div className="tier-divider">{tierDividerLabel}</div>
-                    )}
                   </div>
-                ))}
+                  );
+                })}
 
                 <div className="stage-glow-bar">
                   <div className="stage-glow-line" />
